@@ -15,16 +15,8 @@ vim.cmd('runtime! plugin/selvage.lua')
 
 vim.g.selvage_display_name = 'Test User'
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 local sent = {}
 local handlers = nil
@@ -51,11 +43,7 @@ local function handle(message)
   handlers.on_message(message)
 end
 
-local notices = {}
-local notify = vim.notify
-vim.notify = function(message, level)
-  notices[#notices + 1] = { message = message, level = level }
-end
+local notices, notify = harness.capture_notices()
 
 --- The notices added since `from`, as one string, so a count and a wording are both readable.
 local function said_since(from)
@@ -183,12 +171,7 @@ check('  and the buffer is read-only again', vim.bo[buf].modifiable, false)
 --- The last message of one kind this session sent, so a later message of another kind — a
 --- `selection`, say — does not read as the answer being asserted about.
 local function last_of(kind)
-  for index = #sent, 1, -1 do
-    if sent[index].type == kind then
-      return sent[index]
-    end
-  end
-  return nil
+  return harness.last_of(sent, kind)
 end
 
 local applied = last_of('applied')
@@ -225,5 +208,4 @@ check('  and the session holds none', #selvage.documents(), 0)
 
 vim.notify = notify
 
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()
