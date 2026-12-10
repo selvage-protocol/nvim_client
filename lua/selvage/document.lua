@@ -634,11 +634,7 @@ function Document:on_bytes(
     end
     self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
     self.len16 = utf16.lengths(self.lines)
-    local total = 0
-    for index = 1, #self.len16 do
-      total = total + self.len16[index]
-    end
-    self.prefix_end = total + #self.lines
+    self.blk_size, self.blk_wt, self.prefix_end = build_blocks(self.len16)
     self.dirty = true
     return
   end
