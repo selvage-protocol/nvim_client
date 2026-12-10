@@ -501,6 +501,42 @@ if spread >= 2.5 then
 end
 check('a rebuild costs no more at the top of the document than at the bottom', spread < 2.5, true)
 
+-- -- offsets after a reshape crosses a block boundary ----------------------------------
+--
+-- The block index answers prefix sums from per-block weights, so a reshape that grows or
+-- shrinks the row count across a 256-row boundary leaves the walks honest only if the
+-- spanned blocks were rebuilt to match the shadow. Each answer is checked against a naive
+-- sum over the shadow's own lines, which is what the walks replaced.
+local boundary_lines = {}
+for index = 1, 600 do
+  boundary_lines[index] = 'row ' .. index .. ' ' .. string.rep('x', index % 7)
+end
+local boundary_buf = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_buf_set_lines(boundary_buf, 0, -1, true, boundary_lines)
+local boundary = Document.new(boundary_buf, 'boundary.txt', function() end)
+
+local function naive_offset(doc, row)
+  local lens = utf16.lengths(doc.lines)
+  local total = 0
+  for index = 1, row do
+    total = total + lens[index] + 1
+  end
+  return total
+end
+
+boundary:reshadow(254, 257, { 'a', 'bbbb', 'cc' })
+boundary:reshadow(255, 255, { 'x', 'yy', 'zzz', 'wwww', 'v', 'uu' })
+boundary:reshadow(#boundary.lines - 1, #boundary.lines - 1, { 'tail row' })
+for _, row in ipairs({ 0, 255, 256, 257, #boundary.lines - 1 }) do
+  check('prefix at row ' .. row .. ' after boundary reshapes', boundary:prefix(row), naive_offset(boundary, row))
+end
+check('prefix_end after boundary reshapes', boundary.prefix_end, naive_offset(boundary, #boundary.lines))
+local last_row = #boundary.lines - 1
+local end_row, end_col = boundary:position(boundary.prefix_end - 1)
+check('position at the end after boundary reshapes lands on the last row', end_row, last_row)
+check('  and at its last byte column', end_col, #boundary.lines[#boundary.lines])
+check('offset at the last row after boundary reshapes', boundary:offset(last_row, #boundary.lines[#boundary.lines]), naive_offset(boundary, #boundary.lines) - 1)
+
 -- -- UTF-8 validity --------------------------------------------------------------
 --
 -- The companion decodes its stdin as UTF-8, so the front-end has to know which texts it can
