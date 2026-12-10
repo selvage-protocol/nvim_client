@@ -21,16 +21,8 @@ vim.cmd('runtime! plugin/selvage.lua')
 
 local uv = vim.uv or vim.loop
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 --- Where this client's mirrors live, which is the real one: the directory the plugin writes is
 --- the directory this file reads, and every session it starts is removed on the way out.
@@ -67,11 +59,7 @@ local function handle(message)
   handlers.on_message(message)
 end
 
-local notices = {}
-local notify = vim.notify
-vim.notify = function(message, level)
-  notices[#notices + 1] = { message = message, level = level }
-end
+local notices, notify = harness.capture_notices()
 
 local selvage = require('selvage')
 
@@ -83,12 +71,7 @@ vim.g.selvage_display_name = 'Test User'
 
 --- The notice, if any, a command added since `from`.
 local function said_since(from, needle)
-  for index = from + 1, #notices do
-    if notices[index].message:find(needle, 1, true) ~= nil then
-      return notices[index].message
-    end
-  end
-  return nil
+  return harness.said_since(notices, from, needle)
 end
 
 --- Where in `notices` the first notice since `from` holding `needle` is, which is what says one
@@ -262,9 +245,7 @@ local function buffer_of(name)
 end
 
 --- The text a buffer holds, as the room counts it.
-local function buffer_text(bufnr)
-  return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, true), '\n')
-end
+local buffer_text = harness.buffer_text
 
 local GRANT = { 'README.md', 'notes/deep.txt', 'src/main.rs', 'src/util.rs' }
 
@@ -1551,5 +1532,4 @@ check('  and the one with a listing past the bound', vim.fn.isdirectory(CACHE ..
 check('  and the one whose listing named a repository', vim.fn.isdirectory(CACHE .. '/r-unsafe'), 0)
 
 vim.notify = notify
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()

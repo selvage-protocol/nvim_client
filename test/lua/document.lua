@@ -13,16 +13,8 @@ vim.opt.runtimepath:prepend(vim.fn.getcwd())
 local Document = require('selvage.document')
 local utf16 = require('selvage.utf16')
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 --- A shared document over a scratch buffer, and the messages it has sent.
 local function document(lines)
@@ -36,9 +28,7 @@ local function document(lines)
   return shared, bufnr, sent
 end
 
-local function buffer_text(bufnr)
-  return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, true), '\n')
-end
+local buffer_text = harness.buffer_text
 
 local function change(message)
   return ('%d..%d %s'):format(message.start, message['end'], vim.inspect(message.text))
@@ -670,5 +660,4 @@ do
   end
 end
 
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()

@@ -17,56 +17,22 @@ vim.g.selvage_display_name = 'Test User'
 -- conditional default has its own section in `test/lua/session.lua`.
 vim.g.selvage_indicator = true
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 --- Replaces the companion with one that records what it is asked to send and answers
 --- nothing, so that a test can say what a session did without a process on the other end
 --- of a pipe.
-local function stub_companion()
-  local sent = {}
-  local handlers = nil
-  package.loaded['selvage.companion'] = {
-    start = function(given)
-      handlers = given
-      return {
-        send = function(_, message)
-          sent[#sent + 1] = message
-        end,
-        stop = function() end,
-      }
-    end,
-  }
-  return sent, function()
-    return handlers
-  end
-end
+local stub_companion = harness.stub_companion
 
-local notices = {}
-local notify = vim.notify
-vim.notify = function(message, level)
-  notices[#notices + 1] = { message = message, level = level }
-end
+local notices, notify = harness.capture_notices()
 
 local sent, handlers = stub_companion()
 local selvage = require('selvage')
 
 --- The notice, if any, added since `from` that contains `needle`.
 local function said_since(from, needle)
-  for index = from + 1, #notices do
-    if notices[index].message:find(needle, 1, true) ~= nil then
-      return notices[index].message
-    end
-  end
-  return nil
+  return harness.said_since(notices, from, needle)
 end
 
 --- Lets what is queued for the next turn run: typing ends a follow from inside the buffer's change
@@ -82,22 +48,11 @@ local function turn()
 end
 
 local function last_of(kind)
-  for index = #sent, 1, -1 do
-    if sent[index].type == kind then
-      return sent[index]
-    end
-  end
-  return nil
+  return harness.last_of(sent, kind)
 end
 
 local function count_type(kind)
-  local count = 0
-  for _, message in ipairs(sent) do
-    if message.type == kind then
-      count = count + 1
-    end
-  end
-  return count
+  return harness.count_type(sent, kind)
 end
 
 --- Waits for a message of `kind` whose `field` is `value` to be sent after `before` of
@@ -1764,5 +1719,4 @@ check('  saying nothing about the follow', said_since(before_leave, 'following')
 selvage.leave()
 vim.notify = notify
 
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()
