@@ -1991,6 +1991,34 @@ check(
 )
 check('  and the session is over', selvage.session().status, 'idle')
 
+
+do
+-- A buffer only the room has edited is not unsaved work: applying a room edit sets the
+-- buffer's modified flag just as typing does, and landing must still drop it.
+selvage.join('ws://127.0.0.1:1/session?room=r-land3&token=t')
+handlers().on_message({ type = 'status', state = 'joined', role = 'guest', roomId = 'r-land3' })
+handlers().on_message({
+  type = 'report',
+  report = { kind = 'grant', paths = { 'room/three.txt' } },
+})
+vim.cmd('SelvageOpen room/three.txt')
+local three_buf = vim.api.nvim_get_current_buf()
+handlers().on_message({
+  type = 'applyEdit',
+  id = 791,
+  path = 'room/three.txt',
+  start = 0,
+  ['end'] = 0,
+  text = 'from the room',
+  version = 0,
+})
+check('  a room edit alone leaves the buffer modified', vim.bo[three_buf].modified, true)
+handlers().on_message({
+  type = 'report',
+  report = { kind = 'roomGone', reason = 'host did not return', sentence = 'The session ended (host did not return).' },
+})
+check('  and the room-only buffer is gone, not kept', vim.api.nvim_buf_is_valid(three_buf), false)
+end
 -- With nothing changed, the room's buffers all go and there is nothing to say.
 selvage.join('ws://127.0.0.1:1/session?room=r-land2&token=t')
 handlers().on_message({ type = 'status', state = 'joined', role = 'guest', roomId = 'r-land2' })

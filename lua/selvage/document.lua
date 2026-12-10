@@ -78,6 +78,14 @@ function Document.new(bufnr, path, send)
     -- A remote edit changes the buffer too, and that change is not news for the room.
     applying = false,
     detached = false,
+    -- Whether the person has typed changes no write has saved yet. Set when a local change is
+    -- reported, cleared when the buffer is written (by the person or by `save`). A room edit
+    -- never clears it: applying one sets the buffer's `modified` flag too, and this flag is
+    -- what tells the session the buffer holds unsaved work of the person's own.
+    dirty = vim.bo[bufnr].modified,
+    -- Set once the buffer's text stops being valid UTF-8: the document is not shared from
+    -- then on, and the shadow is kept equal to the buffer so offsets stay honest.
+    unshareable = false,
     -- `modifiable` as the session took it, or nil while the flag is the person's own. See
     -- `set_read_only`: a `viewer`'s buffer has to refuse a keystroke and still take the room's
     -- text, and one flag cannot do both without knowing which of the two a write is.
@@ -314,9 +322,21 @@ function Document:apply(edit)
   if self.detached or not api.nvim_buf_is_valid(self.bufnr) then
     return false
   end
+  -- An unshareable document's buffer no longer holds the room's text: the room's offsets
+  -- would land shifted by the bytes it never received. Refused, so the companion re-derives
+  -- instead of being told an edit landed where it did not.
+  if self.unshareable then
+    return false
+  end
   -- The range was computed against a version of this document; a local change has reached the
   -- companion since, and applying the range now would land it on text it was not computed from.
   if edit.version ~= self.version then
+    return false
+  end
+  -- A malformed range is refused: a negative start or an end before the start cannot have
+  -- been computed against this text. An end past the text clamps in `position` below, as it
+  -- has always done for a buffer whose last newline the room counts differently.
+  if edit.start < 0 or edit['end'] < edit.start then
     return false
   end
   -- The range counts the document's text, whose lines are the buffer's: a text ending in a
@@ -333,6 +353,12 @@ function Document:apply(edit)
   if held ~= nil then
     vim.bo[self.bufnr].modifiable = true
   end
+  -- An undo boundary first, so one `u` by the person reverts this room edit alone. Without
+  -- it, consecutive `nvim_buf_set_text` calls (theirs and the person's typing) share one undo
+  -- block, and a single undo reverts a peer's edit together with the person's own keystrokes,
+  -- publishing both reverts to the room as if the person had typed them.
+  local undolevels = vim.bo[self.bufnr].undolevels
+  vim.bo[self.bufnr].undolevels = undolevels
   self.applying = true
   local ok, err = pcall(
     api.nvim_buf_set_text,
@@ -383,6 +409,7 @@ function Document:save(settled)
     end)
   end)
   if ok then
+    self.dirty = false
     -- A write of an empty buffer over an empty placeholder proves nothing about the room:
     -- an empty placeholder and an empty room document look exactly alike, so a `:w` before
     -- the room's text arrives must not mark the path fetched, or the fetch claims files the
@@ -416,6 +443,7 @@ function Document:attach()
       if vim.fn.fnamemodify(event.file, ':p') ~= self.file then
         return
       end
+      self.dirty = false
       self.send({ type = 'wrote', path = self.path })
     end,
   })
@@ -458,6 +486,17 @@ function Document:detach()
   end
 end
 
+--- Says, once when a document stops being shareable, that its text is not valid UTF-8.
+--- Scheduled: an ERROR notify inside `on_bytes` raises into the editing call that triggered
+--- it, reporting the person's own paste as failed.
+local function say_unshareable(document)
+  vim.schedule(function()
+    vim.notify(
+      'selvage: ' .. document.path .. ' is not valid UTF-8, so it is not shared.',
+      vim.log.levels.ERROR
+    )
+  end)
+end
 --- Re-reads the buffer into the shadow and publishes the whole document as one change.
 function Document:resync()
   if self.detached or not api.nvim_buf_is_valid(self.bufnr) then
@@ -467,6 +506,15 @@ function Document:resync()
   self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
   self.len16 = utf16.lengths(self.lines)
   self.blk_size, self.blk_wt, self.prefix_end = build_blocks(self.len16)
+  -- The whole-buffer publish carries the same gate as a keystroke: invalid UTF-8 would reach
+  -- the room as U+FFFD here too. The shadow is already re-read; nothing is sent.
+  if not utf16.valid(self:text()) then
+    if not self.unshareable then
+      self.unshareable = true
+      say_unshareable(self)
+    end
+    return
+  end
   self.version = self.version + 1
   self.send({
     type = 'change',
@@ -565,7 +613,33 @@ function Document:on_bytes(
     text = '\n' .. text
   end
 
+  -- Text that is not valid UTF-8 is not shared: the companion reads its input as UTF-8, so
+  -- the byte would reach the room as U+FFFD while the buffer keeps the original, and the two
+  -- texts would differ forever at matching versions. Once this document holds such a byte it
+  -- stops being shared: the shadow is re-read whole so offsets stay honest, nothing is sent
+  -- and the version does not move.
+  if self.unshareable or not utf16.valid(text) then
+    local whole = table.concat(api.nvim_buf_get_lines(self.bufnr, 0, -1, true), '\n')
+    if utf16.valid(whole) then
+      -- Valid again (the offending byte was deleted): leave the latch by publishing the
+      -- whole text, since the deltas made while latched were never sent.
+      self.unshareable = false
+      self.dirty = true
+      self:resync()
+      return
+    end
+    if not self.unshareable then
+      self.unshareable = true
+      say_unshareable(self)
+    end
+    self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
+    self.len16 = utf16.lengths(self.lines)
+    self.blk_size, self.blk_wt, self.prefix_end = build_blocks(self.len16)
+    self.dirty = true
+    return
+  end
   self:reshadow(start_row, old_end_row, rows)
+  self.dirty = true
   self.version = self.version + 1
   self.send({ type = 'change', path = self.path, start = from, ['end'] = to, text = text })
 end
