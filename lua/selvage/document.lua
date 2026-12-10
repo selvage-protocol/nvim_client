@@ -17,7 +17,49 @@ local api = vim.api
 local Document = {}
 Document.__index = Document
 
---- @param bufnr integer
+-- The shadow's rows partitioned in order into blocks of about 256 rows each. Each block
+-- records its row count and the sum of `len16 + 1` over its rows, so a prefix sum walks
+-- whole blocks and then the rows of one block, and a position search does the same by
+-- weight. A reshape rebuilds only the blocks its span covers, from the rows the span then
+-- holds, because the blocks before and after the span keep their rows, their counts and
+-- their weights.
+local BLOCK_ROWS = 256
+local BLOCK_HALF = math.floor(BLOCK_ROWS / 2)
+
+local function build_blocks(len16)
+  local sizes, weights = {}, {}
+  local weight_sum = 0
+  local count = #len16
+  local first = 1
+  while first <= count do
+    local last = first + BLOCK_ROWS - 1
+    if last >= count or count - last < BLOCK_HALF then
+      last = count
+    end
+    local weight = 0
+    for index = first, last do
+      weight = weight + len16[index] + 1
+    end
+    sizes[#sizes + 1] = last - first + 1
+    weights[#weights + 1] = weight
+    weight_sum = weight_sum + weight
+    first = last + 1
+  end
+  return sizes, weights, weight_sum
+end
+
+--- The block holding the 1-based row `pos`, and how many rows sit in blocks before it.
+local function block_at(sizes, pos)
+  local before = 0
+  for block = 1, #sizes do
+    if pos <= before + sizes[block] then
+      return block, before
+    end
+    before = before + sizes[block]
+  end
+  return #sizes + 1, before
+end
+
 --- @param path string the room path this buffer is shared under
 --- @param send fun(message: table)
 function Document.new(bufnr, path, send)
@@ -42,11 +84,7 @@ function Document.new(bufnr, path, send)
     held_modifiable = nil,
   }, Document)
   self.len16 = utf16.lengths(self.lines)
-  local total = 0
-  for index = 1, #self.len16 do
-    total = total + self.len16[index]
-  end
-  self.prefix_end = total + #self.lines
+  self.blk_size, self.blk_wt, self.prefix_end = build_blocks(self.len16)
   return self
 end
 
@@ -67,48 +105,72 @@ function Document:prefix(row)
   if row >= #self.lines then
     return self.prefix_end
   end
+  local sizes, weights, len16 = self.blk_size, self.blk_wt, self.len16
   local offset = 0
-  for index = 1, row do
-    offset = offset + self.len16[index] + 1
+  local remaining = row
+  for block = 1, #sizes do
+    local size = sizes[block]
+    if remaining < size then
+      local before = row - remaining
+      for index = before + 1, row do
+        offset = offset + len16[index] + 1
+      end
+      return offset
+    end
+    offset = offset + weights[block]
+    remaining = remaining - size
   end
   return offset
 end
 
 --- The offsets at two rows in one traversal. `on_bytes` needs both ends of a change on every
---- keystroke, and walking the shadow twice is the whole cost of a change near the end of a file.
+--- keystroke, and the second end is the first plus the rows between them, which a change
+--- in one row makes empty.
 function Document:prefix_pair(first, last)
   if first == last then
     local offset = self:prefix(first)
     return offset, offset
   end
+  local first_at = self:prefix(first)
   if last >= #self.lines then
-    return self:prefix(first), self:prefix(last)
+    return first_at, self.prefix_end
   end
-  local offset = 0
-  local at_first
-  for index = 1, last do
-    if index == first + 1 then
-      at_first = offset
-    end
+  local offset = first_at
+  for index = first + 1, last do
     offset = offset + self.len16[index] + 1
   end
-  return at_first, offset
+  return first_at, offset
 end
 
 --- The (0-based row, byte column) a UTF-16 offset lands on.
 function Document:position(offset)
+  local sizes, weights, len16, lines = self.blk_size, self.blk_wt, self.len16, self.lines
   local seen = 0
-  for index = 1, #self.lines do
-    local length = self.len16[index]
-    if offset <= seen + length then
-      return index - 1, utf16.to_byte(self.lines[index], offset - seen)
+  local before = 0
+  for block = 1, #sizes do
+    local size = sizes[block]
+    if offset < seen + weights[block] then
+      for index = before + 1, before + size do
+        local length = len16[index]
+        if offset <= seen + length then
+          return index - 1, utf16.to_byte(lines[index], offset - seen)
+        end
+        seen = seen + length + 1
+      end
+      -- Reached only by an offset between two integers at a block boundary, which no
+      -- caller produces. The walk continues at the next block as the row walk would.
+    else
+      seen = seen + weights[block]
     end
-    seen = seen + length + 1
+    before = before + size
   end
   -- Past the end of the text. A buffer holds lines, so there is no position after the last one
   -- to address; the end of the last line is the closest thing that exists.
-  local last = #self.lines
-  return last - 1, #self.lines[last]
+  local last = #lines
+  if last == 0 then
+    return 0, 0
+  end
+  return last - 1, #lines[last]
 end
 
 --- The UTF-16 offset of a (0-based row, byte column). The inverse of `position`, and where the
@@ -120,11 +182,32 @@ end
 --- Replaces the shadow's rows `[first, last]` (0-based, inclusive) with `replacement`.
 function Document:reshadow(first, last, replacement)
   local lines, len16 = self.lines, self.len16
+  local sizes, weights = self.blk_size, self.blk_wt
   local count = #lines
   local added = #replacement
   local replacement_lengths = utf16.lengths(replacement)
   local removed = math.max(0, math.min(last + 1, count) - first)
   local shift = added - removed
+
+  -- The blocks the splice spans, in the rows before it lands. After the splice the span is
+  -- rebuilt from the rows it then holds. Blocks outside it keep their rows and their
+  -- weights, wherever the splice shifted them.
+  local span_first, span_last, region_first, region_last
+  if count == 0 then
+    span_first, span_last, region_first, region_last = 1, 0, 1, 0
+  else
+    local before_first
+    span_first, before_first = block_at(sizes, math.min(first + 1, count))
+    region_first = before_first + 1
+    if removed > 0 then
+      local before_last
+      span_last, before_last = block_at(sizes, first + removed)
+      region_last = before_last + sizes[span_last]
+    else
+      span_last = span_first
+      region_last = before_first + sizes[span_first]
+    end
+  end
 
   local removed_units = 0
   for index = first + 1, first + removed do
@@ -152,6 +235,43 @@ function Document:reshadow(first, last, replacement)
     added_units = added_units + replacement_lengths[index]
   end
   self.prefix_end = self.prefix_end - removed_units - removed + added_units + added
+
+  if removed > 0 or added > 0 then
+    local span_count = span_last - span_first + 1
+    if span_count > 0 then
+      table.move(sizes, span_last + 1, #sizes, span_first, sizes)
+      table.move(weights, span_last + 1, #weights, span_first, weights)
+      for index = #sizes - span_count + 1, #sizes do
+        sizes[index] = nil
+        weights[index] = nil
+      end
+    end
+    local region_end = region_first + (region_last - region_first + 1) + shift - 1
+    local chunk_sizes, chunk_weights = {}, {}
+    local row = region_first
+    while row <= region_end do
+      local chunk_last = row + BLOCK_ROWS - 1
+      if chunk_last >= region_end or region_end - chunk_last < BLOCK_HALF then
+        chunk_last = region_end
+      end
+      local weight = 0
+      for index = row, chunk_last do
+        weight = weight + len16[index] + 1
+      end
+      chunk_sizes[#chunk_sizes + 1] = chunk_last - row + 1
+      chunk_weights[#chunk_weights + 1] = weight
+      row = chunk_last + 1
+    end
+    local chunks = #chunk_sizes
+    if chunks > 0 then
+      table.move(sizes, span_first, #sizes, span_first + chunks, sizes)
+      table.move(weights, span_first, #weights, span_first + chunks, weights)
+      for index = 1, chunks do
+        sizes[span_first + index - 1] = chunk_sizes[index]
+        weights[span_first + index - 1] = chunk_weights[index]
+      end
+    end
+  end
 end
 
 --- Makes this document the room's to write and not the person's, or gives it back.
@@ -336,14 +456,9 @@ function Document:resync()
     return
   end
   local previous_end = self.prefix_end == 0 and 0 or self.prefix_end - 1
-  local previous = self:text()
   self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
   self.len16 = utf16.lengths(self.lines)
-  local total = 0
-  for index = 1, #self.len16 do
-    total = total + self.len16[index]
-  end
-  self.prefix_end = total + #self.lines
+  self.blk_size, self.blk_wt, self.prefix_end = build_blocks(self.len16)
   self.version = self.version + 1
   self.send({
     type = 'change',
