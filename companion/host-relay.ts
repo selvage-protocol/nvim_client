@@ -92,6 +92,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The envelope both frame gates read first, refused through the caller's own channel. */
+function readEnvelope(
+  text: string,
+  refuse: (message: string) => void,
+  badEnvelope: string,
+): Envelope | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    refuse(badEnvelope);
+    return undefined;
+  }
+  const envelope = isRecord(parsed) ? (parsed as Envelope) : undefined;
+  if (
+    envelope === undefined ||
+    typeof envelope.id !== 'number' ||
+    !Number.isFinite(envelope.id)
+  ) {
+    refuse('a request needs an id');
+    return undefined;
+  }
+  if (envelope.v !== WIRE) {
+    refuse('a frame this relay cannot read names another version');
+    return undefined;
+  }
+  return envelope;
+}
+
 function infoOf(peer: Peer): PeerInfo {
   return {
     peer_id: peer.id,
@@ -326,24 +355,12 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
 
   function hello(connection: Connection, text: string): void {
     const socket = connection.socket;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      refusal(socket, 'bad_message', 'the first frame is not a session envelope', 4000);
-      return;
-    }
-    const envelope = isRecord(parsed) ? (parsed as Envelope) : undefined;
-    if (
-      envelope === undefined ||
-      typeof envelope.id !== 'number' ||
-      !Number.isFinite(envelope.id)
-    ) {
-      refusal(socket, 'bad_message', 'a request needs an id', 4000);
-      return;
-    }
-    if (envelope.v !== WIRE) {
-      refusal(socket, 'bad_message', 'a frame this relay cannot read names another version', 4000);
+    const envelope = readEnvelope(
+      text,
+      (message) => refusal(socket, 'bad_message', message, 4000),
+      'the first frame is not a session envelope',
+    );
+    if (envelope === undefined) {
       return;
     }
     if (envelope.method !== 'session.hello') {
@@ -444,27 +461,12 @@ export async function startHostRelay(options: HostRelayOptions = {}): Promise<Ho
 
   function seated(connection: Connection, text: string): void {
     const socket = connection.socket;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      event(socket, 'session.error', { code: 'bad_message', message: 'not a session envelope' });
-      return;
-    }
-    const envelope = isRecord(parsed) ? (parsed as Envelope) : undefined;
-    if (
-      envelope === undefined ||
-      typeof envelope.id !== 'number' ||
-      !Number.isFinite(envelope.id)
-    ) {
-      event(socket, 'session.error', { code: 'bad_message', message: 'a request needs an id' });
-      return;
-    }
-    if (envelope.v !== WIRE) {
-      event(socket, 'session.error', {
-        code: 'bad_message',
-        message: 'a frame this relay cannot read names another version',
-      });
+    const envelope = readEnvelope(
+      text,
+      (message) => event(socket, 'session.error', { code: 'bad_message', message }),
+      'not a session envelope',
+    );
+    if (envelope === undefined) {
       return;
     }
     if (typeof envelope.method !== 'string') {
