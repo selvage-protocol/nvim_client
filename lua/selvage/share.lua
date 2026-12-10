@@ -16,7 +16,6 @@ local notify = require('selvage.notify').notify
 local draw_presence = require('selvage.presence').draw_presence
 local schedule_selection = require('selvage.presence').schedule_selection
 local queries = require('selvage.queries')
-local document_for_buf = require('selvage.state').document_for_buf
 local in_session = require('selvage.state').in_session
 local state = require('selvage.state').state
 

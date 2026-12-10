@@ -78,10 +78,11 @@ function Document.new(bufnr, path, send)
     -- A remote edit changes the buffer too, and that change is not news for the room.
     applying = false,
     detached = false,
-    -- Whether the last change to arrive here came from the room rather than the person.
-    -- `nvim_buf_set_text` sets the buffer's `modified` flag either way, so this, not that
-    -- flag, is what tells the session whether the buffer holds unsaved work of the person's.
-    applied = false,
+    -- Whether the person has typed changes no write has saved yet. Set when a local change is
+    -- reported, cleared when the buffer is written (by the person or by `save`). A room edit
+    -- never clears it: applying one sets the buffer's `modified` flag too, and this flag is
+    -- what tells the session the buffer holds unsaved work of the person's own.
+    dirty = false,
     -- Set once the buffer's text stops being valid UTF-8: the document is not shared from
     -- then on, and the shadow is kept equal to the buffer so offsets stay honest.
     unshareable = false,
@@ -321,6 +322,12 @@ function Document:apply(edit)
   if self.detached or not api.nvim_buf_is_valid(self.bufnr) then
     return false
   end
+  -- An unshareable document's buffer no longer holds the room's text: the room's offsets
+  -- would land shifted by the bytes it never received. Refused, so the companion re-derives
+  -- instead of being told an edit landed where it did not.
+  if self.unshareable then
+    return false
+  end
   -- The range was computed against a version of this document; a local change has reached the
   -- companion since, and applying the range now would land it on text it was not computed from.
   if edit.version ~= self.version then
@@ -350,7 +357,8 @@ function Document:apply(edit)
   -- it, consecutive `nvim_buf_set_text` calls (theirs and the person's typing) share one undo
   -- block, and a single undo reverts a peer's edit together with the person's own keystrokes,
   -- publishing both reverts to the room as if the person had typed them.
-  pcall(vim.cmd, 'let &undolevels = &undolevels')
+  local undolevels = vim.bo[self.bufnr].undolevels
+  vim.bo[self.bufnr].undolevels = undolevels
   self.applying = true
   local ok, err = pcall(
     api.nvim_buf_set_text,
@@ -371,7 +379,6 @@ function Document:apply(edit)
   end
   self:reshadow(first, last, api.nvim_buf_get_lines(self.bufnr, first, first + #replacement, true))
   self.version = self.version + 1
-  self.applied = true
   return true
 end
 
@@ -402,6 +409,7 @@ function Document:save(settled)
     end)
   end)
   if ok then
+    self.dirty = false
     -- A write of an empty buffer over an empty placeholder proves nothing about the room:
     -- an empty placeholder and an empty room document look exactly alike, so a `:w` before
     -- the room's text arrives must not mark the path fetched, or the fetch claims files the
@@ -435,6 +443,7 @@ function Document:attach()
       if vim.fn.fnamemodify(event.file, ':p') ~= self.file then
         return
       end
+      self.dirty = false
       self.send({ type = 'wrote', path = self.path })
     end,
   })
@@ -486,6 +495,20 @@ function Document:resync()
   self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
   self.len16 = utf16.lengths(self.lines)
   self.blk_size, self.blk_wt, self.prefix_end = build_blocks(self.len16)
+  -- The whole-buffer publish carries the same gate as a keystroke: invalid UTF-8 would reach
+  -- the room as U+FFFD here too. The shadow is already re-read; nothing is sent.
+  if not utf16.valid(self:text()) then
+    if not self.unshareable then
+      self.unshareable = true
+      vim.schedule(function()
+        vim.notify(
+          'selvage: ' .. self.path .. ' is not valid UTF-8, so it is not shared.',
+          vim.log.levels.ERROR
+        )
+      end)
+    end
+    return
+  end
   self.version = self.version + 1
   self.send({
     type = 'change',
@@ -592,10 +615,14 @@ function Document:on_bytes(
   if self.unshareable or not utf16.valid(text) then
     if not self.unshareable then
       self.unshareable = true
-      vim.notify(
-        'selvage: ' .. self.path .. ' is not valid UTF-8, so it is not shared.',
-        vim.log.levels.ERROR
-      )
+      -- Scheduled: an ERROR notify inside `on_bytes` raises into the editing call that
+      -- triggered it, reporting the person's own paste as failed.
+      vim.schedule(function()
+        vim.notify(
+          'selvage: ' .. self.path .. ' is not valid UTF-8, so it is not shared.',
+          vim.log.levels.ERROR
+        )
+      end)
     end
     self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
     self.len16 = utf16.lengths(self.lines)
@@ -604,11 +631,11 @@ function Document:on_bytes(
       total = total + self.len16[index]
     end
     self.prefix_end = total + #self.lines
-    self.applied = false
+    self.dirty = true
     return
   end
   self:reshadow(start_row, old_end_row, rows)
-  self.applied = false
+  self.dirty = true
   self.version = self.version + 1
   self.send({ type = 'change', path = self.path, start = from, ['end'] = to, text = text })
 end
