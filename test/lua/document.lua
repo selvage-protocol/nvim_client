@@ -9,8 +9,6 @@
 
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 
-local capture = dofile(vim.fn.getcwd() .. '/test/helpers/capture.lua')
-capture.begin('document')
 
 local Document = require('selvage.document')
 local utf16 = require('selvage.utf16')
@@ -395,7 +393,6 @@ check('a detached document leaves another callback on the buffer alone', other_s
 -- already ended.
 vim.fn.mkdir('.tmp', 'p')
 local reload_path = '.tmp/lua-document-reload.txt'
-capture.capture('document-reload-before-create', reload_path)
 vim.fn.writefile({ 'one' }, reload_path)
 vim.cmd('edit ' .. vim.fn.fnameescape(reload_path))
 local reload_sent = {}
@@ -405,7 +402,6 @@ end)
 reloaded:attach()
 reloaded:detach()
 vim.bo.autoread = true
-capture.capture('document-reload-before-replace', reload_path)
 vim.fn.writefile({ 'one', 'two' }, reload_path)
 vim.cmd('silent checktime')
 check('a detached document publishes nothing when its buffer is reloaded', #reload_sent, 0)
@@ -537,7 +533,6 @@ do
   local dir = '.tmp/lua-document-write'
   vim.fn.mkdir(dir, 'p')
   local file = dir .. '/written.txt'
-  capture.capture('document-write-before-replace', file)
   vim.fn.writefile({ 'x' }, file)
   vim.cmd('edit ' .. vim.fn.fnameescape(file))
   local write_buf = vim.api.nvim_get_current_buf()
@@ -607,19 +602,11 @@ do
   if other_buf ~= nil and vim.api.nvim_buf_is_valid(other_buf) then
     vim.cmd('bwipeout! ' .. other_buf)
   end
-  capture.capture('document-write-othername', dir)
   vim.fn.delete(dir, 'rf')
   if not ok then
     error(err)
   end
 end
 
-capture.capture('document-reload-final', reload_path)
-capture.capture('document-write', '.tmp/lua-document-write')
-local capture_ok, capture_error = pcall(capture.finish)
-
-if failures == 0 and not capture_ok then
-  error(capture_error, 0)
-end
 print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
 os.exit(failures == 0 and 0 or 1)

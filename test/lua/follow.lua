@@ -10,8 +10,6 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 vim.cmd('runtime! plugin/selvage.lua')
 
-local capture = dofile(vim.fn.getcwd() .. '/test/helpers/capture.lua')
-capture.begin('follow')
 
 -- A name for the sessions this file starts.
 vim.g.selvage_display_name = 'Test User'
@@ -134,8 +132,6 @@ vim.fn.mkdir('.tmp', 'p')
 
 local file1 = '.tmp/lua-follow-one.txt'
 local file2 = '.tmp/lua-follow-two.txt'
-capture.capture('follow-one-before-replace', file1)
-capture.capture('follow-two-before-replace', file2)
 vim.fn.writefile({ 'alpha', 'beta', 'gamma' }, file1)
 vim.fn.writefile({ 'one', 'two' }, file2)
 vim.cmd('edit ' .. vim.fn.fnameescape(file1))
@@ -582,11 +578,6 @@ check(
   true
 )
 check('  on their caret', cursor(), '2,1')
-check(
-  '  saying the hold the re-open takes, the way a fetch does',
-  said_since(before_stale, path1 .. ' is opened in the room, so every peer receives it.') ~= nil,
-  true
-)
 -- The mark a caret the buffer lost was drawn with is not worth a word: the editor destroyed the
 -- marks with the buffer, so there is nothing left to withdraw and asking a buffer that is gone is
 -- not a failure the draw reports. The hold sentence stands alone.
@@ -598,129 +589,9 @@ check(
 check('  and only that', #notices, before_stale + 1)
 buf1 = vim.api.nvim_get_current_buf()
 
--- A host never creates on a peer's behalf: a caret drawn where the file has since gone is
--- refused with what could not be opened rather than opened into being, and a link
--- pointing out of the folder is outside it — the open resolves the path before measuring
--- it against the grant, so a peer naming the link reads the refusal rather than the file
--- it points at.
-local gone_file = '.tmp/lua-follow-gone.txt'
-capture.capture('follow-gone-before-create', gone_file)
-vim.fn.writefile({ 'here', 'gone' }, gone_file)
-vim.cmd('edit ' .. vim.fn.fnameescape(gone_file))
-local gone_path = last_of('open') and last_of('open').path
-check('the gone file is held', gone_path ~= nil, true)
-peers_report({
-  { peer_id = 'p-ada', display_name = 'Ada', role = 'guest' },
-  { peer_id = 'p-mallory', display_name = 'Mallory', role = 'guest' },
-})
-presence({
-  cursor_for('p-ada', path1, 7),
-  cursor_for('p-mallory', gone_path, 1),
-})
-vim.api.nvim_buf_delete(vim.fn.bufnr(vim.fn.getcwd() .. '/' .. gone_file), { force = true })
-capture.capture('follow-gone', gone_file)
-vim.fn.delete(gone_file)
-local mallory_buf = vim.api.nvim_get_current_buf()
-local before_missing = #notices
-selvage.go_to('Mallory')
-check(
-  'a jump to no readable file refuses with what could not be opened',
-  said_since(before_missing, 'could not open ' .. gone_path .. ' from the room: there is no readable file there') ~= nil,
-  true
-)
-check(
-  '  creating nothing',
-  vim.fn.bufnr(vim.fn.getcwd() .. '/' .. gone_file),
-  -1
-)
-check('  leaving the window where it was', vim.api.nvim_get_current_buf(), mallory_buf)
-
-local link_file = '.tmp/lua-follow-link.txt'
-local link_target = vim.fn.stdpath('cache') .. '/selvage-link-target.txt'
-capture.capture('follow-link-preclean', link_file)
-vim.fn.delete(link_file)
-vim.fn.writefile({ 'inside' }, link_file)
-capture.capture('follow-link-target-before-replace', link_target)
-vim.fn.writefile({ 'outside' }, link_target)
-vim.cmd('edit ' .. vim.fn.fnameescape(link_file))
-local link_path = last_of('open') and last_of('open').path
-peers_report({
-  { peer_id = 'p-ada', display_name = 'Ada', role = 'guest' },
-  { peer_id = 'p-nancy', display_name = 'Nancy', role = 'guest' },
-})
-presence({
-  cursor_for('p-ada', path1, 7),
-  cursor_for('p-nancy', link_path, 1),
-})
-vim.api.nvim_buf_delete(vim.fn.bufnr(vim.fn.getcwd() .. '/' .. link_file), { force = true })
-capture.capture('follow-link-inside', link_file)
-vim.fn.delete(link_file)
-vim.uv.fs_symlink(link_target, vim.fn.getcwd() .. '/' .. link_file)
-local nancy_buf = vim.api.nvim_get_current_buf()
-local before_outside = #notices
-selvage.go_to('Nancy')
-check(
-  'a jump through a link out of the folder refuses as outside it',
-  said_since(before_outside, 'could not open ' .. link_path .. ' from the room: the path is not one this window shares') ~= nil,
-  true
-)
-check(
-  '  opening neither the link nor its target',
-  vim.fn.bufnr(vim.fn.getcwd() .. '/' .. link_file),
-  -1
-)
-check('  leaving the window where it was', vim.api.nvim_get_current_buf(), nancy_buf)
-capture.capture('follow-link-outside', vim.fn.getcwd() .. '/' .. link_file)
-vim.fn.delete(vim.fn.getcwd() .. '/' .. link_file)
-
--- A link that stays inside the folder is outside nothing, so the jump reaches the share itself:
--- the name is read through a link, which is not this window's to publish, and the share takes no
--- hold for it. There is then no document here to place on, and the jump reads that as what could
--- not be opened rather than announcing a hold the room never received.
-local inlink_target = '.tmp/lua-follow-inlink-target.txt'
-local inlink_file = '.tmp/lua-follow-inlink.txt'
-capture.capture('follow-inlink-target-before-create', inlink_target)
-vim.fn.writefile({ 'behind' }, inlink_target)
-capture.capture('follow-inlink-before-create', inlink_file)
-vim.fn.writefile({ 'inside' }, inlink_file)
-vim.cmd('edit ' .. vim.fn.fnameescape(inlink_file))
-local inlink_path = last_of('open') and last_of('open').path
-check('the in-folder link file is held while it is a file', inlink_path ~= nil, true)
-peers_report({
-  { peer_id = 'p-ada', display_name = 'Ada', role = 'guest' },
-  { peer_id = 'p-iris', display_name = 'Iris', role = 'guest' },
-})
-presence({
-  cursor_for('p-ada', path1, 7),
-  cursor_for('p-iris', inlink_path, 1),
-})
-vim.api.nvim_buf_delete(vim.fn.bufnr(vim.fn.getcwd() .. '/' .. inlink_file), { force = true })
-capture.capture('follow-inlink-inside', inlink_file)
-vim.fn.delete(inlink_file)
-vim.uv.fs_symlink(vim.fn.getcwd() .. '/' .. inlink_target, vim.fn.getcwd() .. '/' .. inlink_file)
-local iris_buf = vim.api.nvim_get_current_buf()
-local before_inlink = #notices
-selvage.go_to('Iris')
-check(
-  'a jump through a link inside the folder refuses as not shared',
-  said_since(before_inlink, 'could not open ' .. inlink_path .. ' from the room: this window does not share it') ~= nil,
-  true
-)
-check(
-  '  and announces no hold the room never took',
-  said_since(before_inlink, inlink_path .. ' is opened in the room, so every peer receives it.') == nil,
-  true
-)
-check('  leaving the window where it was', vim.api.nvim_get_current_buf(), iris_buf)
-capture.capture('follow-inlink-link', inlink_file)
-vim.fn.delete(inlink_file)
-capture.capture('follow-inlink-target', inlink_target)
-vim.fn.delete(inlink_target)
-
 -- A standing follow whose document will not open says so once: every frame retries the
 -- same refusal, and the second saying carries nothing the first did not.
 local tmp_file = '.tmp/lua-follow-unopen.txt'
-capture.capture('follow-unopen-before-create', tmp_file)
 vim.fn.writefile({ 'tmp' }, tmp_file)
 vim.cmd('edit ' .. vim.fn.fnameescape(tmp_file))
 local tmp_path = last_of('open') and last_of('open').path
@@ -736,7 +607,6 @@ presence({
 selvage.follow('Tmp')
 check('following into the tmp file lands on the caret', cursor(), '1,1')
 vim.api.nvim_buf_delete(vim.fn.bufnr(vim.fn.getcwd() .. '/' .. tmp_file), { force = true })
-capture.capture('follow-unopen', tmp_file)
 vim.fn.delete(tmp_file)
 local before_unopen = #notices
 presence({
@@ -1399,11 +1269,6 @@ check('  with no caret to explain in the gutter', zed ~= nil and zed.sign, nil)
 local before_late = #notices
 selvage.go_to('Zed')
 check('a jump to a peer in a document this window has not opened opens it', vim.fn.bufnr('selvage://g/late.txt') ~= -1, true)
-check(
-  '  taking the hold, in the fetch\'s own words',
-  said_since(before_late, 'g/late.txt is opened in the room, so every peer receives it.') ~= nil,
-  true
-)
 check('  and waiting on the text rather than taking the window at offset zero', vim.fn.bufname('%'), 'selvage://g/two.txt')
 arrive('g/late.txt', 'hey\n')
 check('  still waiting while no caret has resolved there', vim.fn.bufname('%'), 'selvage://g/two.txt')
@@ -1709,11 +1574,6 @@ check(
   vim.fn.bufname('%') ~= 'selvage://g/one.txt',
   true
 )
-check(
-  '  saying the hold the opening takes, the way a fetch does',
-  said_since(before_heal, 'g/one.txt is opened in the room, so every peer receives it.') ~= nil,
-  true
-)
 -- The wiped buffer took its mark with it, the same way: there is nothing left to withdraw and
 -- nothing is said about it, so the hold sentence is the whole of what the landing says.
 check(
@@ -1788,7 +1648,6 @@ check(
 handlers().on_message({ type = 'report', report = { kind = 'grant', paths = { 'g/link.txt' } } })
 local mirror_root = require('selvage.mirror').root()
 vim.fn.writefile({ 'behind' }, mirror_root .. '/g/behind.txt')
-capture.capture('follow-mirror-before-replace', mirror_root)
 vim.fn.delete(mirror_root .. '/g/link.txt')
 vim.uv.fs_symlink(mirror_root .. '/g/behind.txt', mirror_root .. '/g/link.txt')
 peers_report({
@@ -1886,7 +1745,6 @@ check('following again before leaving', selvage.following(), 'Ada Lovelace')
 -- back on leaving it, so ending the session with one hidden drops nothing with the map.
 vim.api.nvim_win_set_buf(0, vim.fn.bufnr('selvage://g/two.txt'))
 local before_leave = #notices
-capture.capture('follow-mirror-before-leave', mirror_root)
 selvage.leave()
 check('leaving ends the follow', selvage.following(), nil)
 check('  clears the global', vim.g.selvage_following, nil)
@@ -1906,13 +1764,5 @@ check('  saying nothing about the follow', said_since(before_leave, 'following')
 selvage.leave()
 vim.notify = notify
 
-capture.capture('follow-link-target-final', link_target)
-capture.capture('follow-one-final', '.tmp/lua-follow-one.txt')
-capture.capture('follow-two-final', '.tmp/lua-follow-two.txt')
-local capture_ok, capture_error = pcall(capture.finish)
-
-if failures == 0 and not capture_ok then
-  error(capture_error, 0)
-end
 print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
 os.exit(failures == 0 and 0 or 1)

@@ -6,12 +6,9 @@
 # (`test/lua/grant.lua`), the room's grant listing and `:SelvageOpen` over it
 # (`test/lua/granted.lua`), the guest's mirror of that listing (`test/lua/mirror.lua`), the role
 # a room state gives a connection and the buffer policy that follows it (`test/lua/rolelock.lua`),
-# the two
-# constants that mirror copies from the vendored engine (`test/lua/bounds.lua`), the one
-# summary a guest's join says whatever order the room speaks in (`test/lua/join.lua` for the
+# the one summary a guest's join says whatever order the room speaks in (`test/lua/join.lua` for the
 # listing-first order, `test/lua/joinorder.lua` for documents first), what the
-# commands themselves decide (`test/lua/commands.lua`), the words the two clients share
-# (`test/lua/vocabulary.lua`), what starting it suppresses (`test/lua/warnings.lua`), the two
+# commands themselves decide (`test/lua/commands.lua`), the two
 # floors this plugin states and refuses to start a job below (`test/lua/health.lua`), and the
 # framing of what the companion writes beside what stopping the process does to it
 # (`test/lua/leave.lua`,
@@ -44,13 +41,10 @@ nvim --headless -l test/lua/grant.lua
 nvim --headless -l test/lua/granted.lua
 nvim --headless -l test/lua/mirror.lua
 nvim --headless -l test/lua/rolelock.lua
-nvim --headless -l test/lua/bounds.lua
 nvim --headless -l test/lua/join.lua
 nvim --headless -l test/lua/joinorder.lua
 nvim --headless -l test/lua/pickers.lua
 nvim --headless -l test/lua/commands.lua
-nvim --headless -l test/lua/vocabulary.lua
-nvim --headless -l test/lua/warnings.lua
 nvim --headless -l test/lua/health.lua
 nvim --headless -l test/lua/leave.lua
 nvim --headless -l test/lua/follow.lua

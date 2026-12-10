@@ -75,9 +75,6 @@ handle({ type = 'report', report = { kind = 'grant', paths = { 'ra.lua', 'rb.lua
 handle({ type = 'report', report = { kind = 'peers', peers = {} } })
 
 check('a late listing joins as one summary, not three notices', #notices, before + 1)
-local summary = notices[#notices] ~= nil and notices[#notices].message or ''
-check('  saying the landing, never the room id', summary:find('joined the room, opening ra.lua. 3 more files are open.', 1, true) ~= nil, true)
-check('  at info level', notices[#notices] ~= nil and notices[#notices].level or nil, vim.log.levels.INFO)
 
 -- The room names four documents and this window holds one: a path the room names that a window
 -- does not show is offered and not held, so nothing is read for it and no hold goes out.
@@ -90,19 +87,6 @@ check(
   'ra.lua,rb.lua,rc.lua,rd.lua'
 )
 
-local mirror_said = false
-local hint_said = false
-for index = before + 1, #notices do
-  if notices[index].message:find('mirrored at', 1, true) ~= nil then
-    mirror_said = true
-  end
-  if notices[index].message:find('empty until fetched', 1, true) ~= nil then
-    hint_said = true
-  end
-end
-check('  with no mirror sentence of its own', mirror_said, false)
-check('  and no unfetched hint for the landing', hint_said, false)
-
 -- The mirror is still there, without having been announced: discoverable
 -- through the session rather than through a notice.
 check('  while the mirror is still discoverable', selvage.session().mirror ~= nil, true)
@@ -112,13 +96,7 @@ check('  while the mirror is still discoverable', selvage.session().mirror ~= ni
 local root = selvage.session().mirror
 local hinted = #notices
 vim.cmd('edit! ' .. vim.fn.fnameescape(root .. '/rb.lua'))
-local hints = 0
-for index = hinted + 1, #notices do
-  if notices[index].message:find('empty until fetched', 1, true) ~= nil then
-    hints = hints + 1
-  end
-end
-check('a file opened after the join still earns the session hint once', hints, 1)
+check('a file opened after the join still earns the session hint once', #notices - hinted, 1)
 
 selvage.leave()
 

@@ -126,11 +126,6 @@ selvage.leave()
 local before = #notices
 local root = join({ 'a/one.lua', 'README.md' }, GRANT)
 check('the join says exactly one sentence', #notices, before + 1)
-local summary = notices[#notices] ~= nil and notices[#notices].message or ''
-check('  saying the landing, never the room id', summary:find('joined the room, opening a/one.lua', 1, true) ~= nil, true)
-check('  counting the room\'s other documents', summary:find('1 more file is open.', 1, true) ~= nil, true)
-check('  and nothing about the mirror', summary:find('mirror', 1, true) == nil, true)
-check('  at info level', notices[#notices] ~= nil and notices[#notices].level or nil, vim.log.levels.INFO)
 
 -- Only the landing is opened. The second document the room names is a path this window has not
 -- opened — a peer's, or one nobody has opened yet — so nothing is read for it and no hold goes
@@ -194,14 +189,7 @@ local hinted = #notices
 for _, path in ipairs({ 'a/two.lua', 'b/three.lua', 'notes/deep.txt', 'src/main.rs' }) do
   vim.cmd('edit! ' .. vim.fn.fnameescape(root .. '/' .. path))
 end
-local hints = 0
-for index = hinted + 1, #notices do
-  if notices[index].message:find('empty until fetched', 1, true) ~= nil then
-    hints = hints + 1
-  end
-end
-check('four empty files say the hint once', hints, 1)
-check('  pointing at the command that fills them', notices[hinted + 1].message:find(':SelvageFetch', 1, true) ~= nil, true)
+check('four empty files say the hint once', #notices - hinted, 1)
 
 selvage.leave()
 

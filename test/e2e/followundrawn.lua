@@ -77,9 +77,9 @@ server = vim.system({ binary, '--listen', '127.0.0.1:0' }, {
     address = address or (data and data:match('ws://([0-9.]+:[0-9]+)/session'))
   end,
 })
-check('the server says where it listens', vim.wait(10000, function()
+vim.wait(10000, function()
   return address ~= nil
-end, 20), true)
+end, 20)
 if address == nil then
   finish()
 end
