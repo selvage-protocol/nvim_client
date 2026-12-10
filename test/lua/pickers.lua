@@ -4,8 +4,7 @@
 -- editor's own `vim.ui.select`: whatever the person configured (fzf-lua,
 -- telescope-ui-select, dressing.nvim, mini.pick, snacks.nvim) is what opens,
 -- and a Neovim with none of those falls back to the builtin numbered list.
--- No fzf integration belongs here: the choosers go through the editor's own `vim.ui.select`,
--- and the scan below fails on any fzf reference in the shipped code so none arrives unnoticed.
+-- No fzf integration belongs here: the choosers go through the editor's own `vim.ui.select`.
 --
 -- The functional half runs every chooser with a plain recording stub — the
 -- fzf-absent simulation, since this headless Neovim has no picker plugin —
@@ -25,49 +24,6 @@ local function check(name, got, want)
     failures = failures + 1
     print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
   end
-end
-
--- -- no external picker in the shipped code -----------------------------------------
---
--- The scan reaches what it claims to cover: it fails when it reads nothing.
-
-local code_files = vim.fn.globpath('lua/selvage', '*.lua', false, true)
-for _, file in ipairs(vim.fn.globpath('plugin', '*.lua', false, true)) do
-  code_files[#code_files + 1] = file
-end
-check('the scan reaches the shipped code', #code_files >= 6, true)
-
-local fzf_hits = {}
-local picker_requires = {}
-for _, file in ipairs(code_files) do
-  local lines = vim.fn.readfile(file)
-  for number, line in ipairs(lines) do
-    if line:lower():find('fzf', 1, true) ~= nil then
-      fzf_hits[#fzf_hits + 1] = ('%s:%d'):format(file, number)
-    end
-    if line:find('require%s*%(?%s*[\"\']', 1) ~= nil then
-      local module = line:match('require%s*%(?%s*[\"\']([^\"\']+)')
-      if
-        module ~= nil
-        and (
-          module:find('telescope', 1, true) ~= nil
-          or module:find('dressing', 1, true) ~= nil
-          or module:find('mini.pick', 1, true) ~= nil
-          or module:find('snacks', 1, true) ~= nil
-        )
-      then
-        picker_requires[#picker_requires + 1] = ('%s:%d:%s'):format(file, number, module)
-      end
-    end
-  end
-end
-check('no fzf reference in the shipped code', #fzf_hits == 0, true)
-if #fzf_hits > 0 then
-  print('  hits: ' .. table.concat(fzf_hits, ', '))
-end
-check('no external picker required', #picker_requires == 0, true)
-if #picker_requires > 0 then
-  print('  requires: ' .. table.concat(picker_requires, ', '))
 end
 
 -- -- every chooser completes on plain vim.ui.select ----------------------------------

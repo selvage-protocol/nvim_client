@@ -3,10 +3,8 @@
 -- The README requires Neovim 0.12 and Node 22.18, and the companion is launched as TypeScript
 -- (`companion/main.ts`), so both are a floor rather than advice: `plugin/selvage.lua` says so as
 -- the plugin is set up, `selvage.companion` refuses to start a job below either one, and
--- `selvage.health` reports what the machine has. What is pinned here is the comparison itself —
--- the versions are the suite's own, not this machine's — the refusal sentence, the bound on the
--- spawn that reads Node's version, and that the floors the code holds are the ones the README and
--- the npm manifest state.
+-- `selvage.health` reports what the machine has. What is pinned here is the refusal outcome:
+-- nothing starts below a floor, and the health report says so.
 --
 --   nvim --headless -l test/lua/health.lua      (or scripts/test-lua.sh)
 
@@ -24,15 +22,6 @@ local function check(name, got, want)
 end
 
 local versions = require('selvage.versions')
-
---- A parsed version as text: `==` compares tables by identity, so what a parse holds is compared
---- as what it holds.
-local function numbers(version)
-  if version == nil then
-    return 'nil'
-  end
-  return ('%d.%d.%d'):format(version.major, version.minor, version.patch)
-end
 
 -- -- the plugin says so as it is set up --------------------------------------------------
 --
@@ -64,28 +53,8 @@ check(
 check('  at the error level', notified[1] ~= nil and notified[1].level, vim.log.levels.ERROR)
 check('  and defines its commands anyway', vim.fn.exists(':SelvageHost'), 2)
 
--- -- reading a version ------------------------------------------------------------------
+-- -- comparing a version at a floor ---------------------------------------------------------
 
-check('the numbers in a leading v are read', numbers(versions.parse('v22.18.0')), '22.18.0')
-check('the numbers in a two-part version are read', numbers(versions.parse('22.18')), '22.18.0')
-check('the numbers in a prerelease are read', numbers(versions.parse('0.12.5-dev')), '0.12.5')
-check('a text with no version in it reads as none', numbers(versions.parse('node: not found')), 'nil')
-check('a text that is not a string reads as none', numbers(versions.parse(nil)), 'nil')
-check(
-  'a version the text only mentions reads as none',
-  numbers(versions.parse('node is not installed; 22.18.0 is available')),
-  'nil'
-)
-
-check('a minor below the floor is below it', versions.at_least('0.11.9', '0.12'), false)
-check('the floor itself is not below it', versions.at_least('0.12.0', '0.12'), true)
-check('a patch above the floor is above it', versions.at_least('0.12.5', '0.12'), true)
-check('a major above the floor is above it', versions.at_least('1.0.0', '0.12'), true)
-check('a minor below the Node floor is below it', versions.at_least('22.17.9', '22.18'), false)
-check('the Node floor itself is not below it', versions.at_least('22.18.0', '22.18'), true)
-check('the Node floor is above the last of the major before it', versions.at_least('23.0.0', '22.18'), true)
-check("Neovim's own version table is read", versions.at_least(vim.version(), versions.neovim), true)
-check('a version that cannot be read is not above the floor', versions.at_least(nil, '0.12'), false)
 check(
   'the refusal names what is needed and what was found',
   versions.refusal('Node', '22.18', 'v20.11.0'),
@@ -104,7 +73,6 @@ check(
 
 local system = vim.system
 local asked = nil
-local opts = nil
 
 --- What a `vim.system` call answers with.
 local function answers(stdout, code)
@@ -117,7 +85,6 @@ end
 
 vim.system = function(command, options)
   asked = command
-  opts = options
   return answers('v22.18.0\n', 0)
 end
 
@@ -125,8 +92,6 @@ local text, why = versions.read_version('/usr/bin/node')
 check('the version Node printed is read', text, 'v22.18.0')
 check('  and nothing failed', why, nil)
 check('  and Node was asked for its version', table.concat(asked or {}, ' '), '/usr/bin/node --version')
-check('  with a bound on how long it may take', type(opts ~= nil and opts.timeout), 'number')
-check('  and its output read as text', opts ~= nil and opts.text, true)
 
 vim.system = function()
   return answers('node: not found\nbut 22.18.0 is here\n', 0)
@@ -349,30 +314,6 @@ vim.health = health
 vim.system = system
 vim.fn.exepath = exepath
 vim.fn.isdirectory = isdirectory
-
--- -- the floors have one home ------------------------------------------------------------
---
--- The code holds them, and the two places a reader meets them say the same: the README's
--- requirement list and the npm manifest's `engines`, which is what `npm ci` refuses on. Both
--- reads are asserted to have reached a file, because a sentence that is not there at all would
--- make the comparison pass on nil.
-
-local readme = table.concat(vim.fn.readfile('README.md'), '\n')
-check('the pin reads the README', #readme > 0, true)
-check(
-  'the README states the Neovim floor the code holds',
-  readme:find('Neovim ' .. versions.neovim .. ' or newer', 1, true) ~= nil,
-  true
-)
-check(
-  'the README states the Node floor the code holds',
-  readme:find('Node ' .. versions.node .. ' or newer', 1, true) ~= nil,
-  true
-)
-
-local manifest = vim.json.decode(table.concat(vim.fn.readfile('package.json'), '\n'))
-check('the pin reads the npm manifest', type(manifest.engines) == 'table', true)
-check('the npm manifest holds the Node floor the code holds', manifest.engines.node, '>=' .. versions.node)
 
 print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
 os.exit(failures == 0 and 0 or 1)

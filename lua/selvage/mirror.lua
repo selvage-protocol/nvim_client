@@ -27,8 +27,7 @@ local BASE = 'selvage'
 --- How long a path in a listing may be, and how many of them one may carry: the longest path a
 --- listing may name (`vendor/bridge/grant.ts`'s `MAX_GRANT_PATH_BYTES`) and §13.3's count bound
 --- for one listing (`MAX_LISTING_PATHS`, which `MAX_GRANT_PATHS` derives from). Lua cannot import
---- either, so they are fields a caller can read, and `test/lua/bounds.lua` pins them against the
---- vendored constants so neither literal can drift from its one home.
+--- either, so they are fields a caller can read.
 ---
 --- The count bound is this receiver's capacity and not a cut the room is told about: a listing past
 --- it is one that listed more than a walk publishes, and this process makes one file per path in

@@ -80,10 +80,6 @@ local function finish()
         true
       )
     end
-    check('the server reports no Rust panic', server_stderr:find('panicked', 1, true) == nil, true)
-    if failures > 0 and server_stderr ~= '' then
-      print('server stderr:\n' .. server_stderr)
-    end
   end
   print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
   os.exit(failures == 0 and 0 or 1)

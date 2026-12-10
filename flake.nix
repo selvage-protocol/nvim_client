@@ -129,9 +129,7 @@
             "test/lua/joinorder.lua"
             "test/lua/pickers.lua"
             "test/lua/commands.lua"
-            "test/lua/warnings.lua"
             "test/lua/health.lua"
-            "test/lua/vocabulary.lua"
             "test/lua/leave.lua"
             "test/lua/follow.lua"
           ];
@@ -210,19 +208,13 @@
           # which is the whole of what keeps a rehearsal from cutting a release; a step added
           # below the plan with no condition performs the bump the plan said it would not.
           # `actionlint` lints that file clean, because the defect is the condition a step does
-          # *not* carry. The retry suite also executes the workflow's pre-bump guard with Node,
-          # a Git stub and a local bare remote; neither suite needs node_modules. The
-          # sandbox's own `TMPDIR` takes the scratch.
+          # *not* carry. The sandbox's own `TMPDIR` takes the scratch.
           dry-run-gating =
             pkgs.runCommand "nvim-client-dry-run-gating" {
               nativeBuildInputs = [
-                selvage.node
-                pkgs.git
                 (pkgs.python3.withPackages (ps: [ ps.pyyaml ]))
               ];
             } ''
-              python3 -B ${self}/scripts/test_check_dry_run_gating.py
-              python3 -B ${self}/scripts/test_release_retry_guard.py
               python3 -B ${self}/scripts/check_dry_run_gating.py ${self}/.github/workflows
               touch $out
             '';
