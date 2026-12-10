@@ -263,13 +263,21 @@ local function person_edited(bufnr)
   if not vim.bo[bufnr].modified then
     return false
   end
+  local shared = false
   for _, document in pairs(state.documents) do
     if document.bufnr == bufnr then
-      return document.dirty == true
+      -- Any document on this buffer holding the person's unsaved typing keeps it: one
+      -- buffer can carry two room paths after a rename, and iteration order must not
+      -- decide whose flag answers.
+      shared = true
+      if document.dirty == true then
+        return true
+      end
     end
   end
-  return true
+  return not shared
 end
+
 --- A room that dies under a person leaves no window showing it.
 ---
 --- The room's buffers are the room's, and when the room is gone they are nobody's: a window still
@@ -286,7 +294,7 @@ local function land_room_buffers(held, edited)
   local kept = 0
   for _, bufnr in ipairs(held) do
     if api.nvim_buf_is_valid(bufnr) then
-      if edited ~= nil and edited[bufnr] or (edited == nil and person_edited(bufnr)) then
+      if edited[bufnr] then
         kept = kept + 1
       else
         pcall(api.nvim_buf_delete, bufnr, { force = true })

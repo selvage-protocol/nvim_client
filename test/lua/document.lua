@@ -354,6 +354,35 @@ check(
 local echoed, _, echoed_sent = document({ 'a' })
 apply(echoed, { start = 0, ['end'] = 0, text = 'z' })
 check('a remote edit is not reported back as a local one', #echoed_sent, 0)
+-- -- undo, and a document that stops being shareable --------------------------------------
+--
+-- One undo after a room edit reverts that edit alone: the boundary `apply` forces keeps the
+-- person's preceding keystroke in its own block, instead of both reverting together and
+-- publishing the peer's text being taken back as if the person had typed it.
+local undone, undone_buf = document({ 'alpha', 'beta' })
+vim.api.nvim_buf_set_text(undone_buf, 0, 5, 0, 5, { 'X' })
+apply(undone, { start = 7, ['end'] = 11, text = 'BETA' })
+check('a room edit applied after a keystroke', buffer_text(undone_buf), 'alphaX\nBETA')
+vim.api.nvim_buf_call(undone_buf, function()
+  vim.cmd('undo')
+end)
+check('one undo reverts the room edit alone', buffer_text(undone_buf), 'alphaX\nbeta')
+
+-- Invalid UTF-8 stops sharing: nothing is sent for the byte, room edits are refused while
+-- latched, and deleting the byte publishes the whole text again.
+local bad, bad_buf, bad_sent = document({ 'abc' })
+vim.api.nvim_buf_set_text(bad_buf, 0, 1, 0, 1, { 'a\255b' })
+check('an invalid byte is not sent', #bad_sent, 0)
+check('the document is latched unshareable', bad.unshareable, true)
+check(
+  'a room edit is refused while latched',
+  apply(bad, { start = 0, ['end'] = 0, text = 'room ' }),
+  false
+)
+vim.api.nvim_buf_set_lines(bad_buf, 0, 1, true, { 'abc' })
+check('deleting the byte publishes the whole text again', bad_sent[#bad_sent] and bad_sent[#bad_sent].text, 'abc')
+check('and the latch is cleared', bad.unshareable, false)
+
 
 -- -- a document the session has let go ----------------------------------------
 

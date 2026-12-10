@@ -82,7 +82,7 @@ function Document.new(bufnr, path, send)
     -- reported, cleared when the buffer is written (by the person or by `save`). A room edit
     -- never clears it: applying one sets the buffer's `modified` flag too, and this flag is
     -- what tells the session the buffer holds unsaved work of the person's own.
-    dirty = false,
+    dirty = vim.bo[bufnr].modified,
     -- Set once the buffer's text stops being valid UTF-8: the document is not shared from
     -- then on, and the shadow is kept equal to the buffer so offsets stay honest.
     unshareable = false,
@@ -486,6 +486,17 @@ function Document:detach()
   end
 end
 
+--- Says, once when a document stops being shareable, that its text is not valid UTF-8.
+--- Scheduled: an ERROR notify inside `on_bytes` raises into the editing call that triggered
+--- it, reporting the person's own paste as failed.
+local function say_unshareable(document)
+  vim.schedule(function()
+    vim.notify(
+      'selvage: ' .. document.path .. ' is not valid UTF-8, so it is not shared.',
+      vim.log.levels.ERROR
+    )
+  end)
+end
 --- Re-reads the buffer into the shadow and publishes the whole document as one change.
 function Document:resync()
   if self.detached or not api.nvim_buf_is_valid(self.bufnr) then
@@ -500,12 +511,7 @@ function Document:resync()
   if not utf16.valid(self:text()) then
     if not self.unshareable then
       self.unshareable = true
-      vim.schedule(function()
-        vim.notify(
-          'selvage: ' .. self.path .. ' is not valid UTF-8, so it is not shared.',
-          vim.log.levels.ERROR
-        )
-      end)
+      say_unshareable(self)
     end
     return
   end
@@ -613,16 +619,18 @@ function Document:on_bytes(
   -- stops being shared: the shadow is re-read whole so offsets stay honest, nothing is sent
   -- and the version does not move.
   if self.unshareable or not utf16.valid(text) then
+    local whole = table.concat(api.nvim_buf_get_lines(self.bufnr, 0, -1, true), '\n')
+    if utf16.valid(whole) then
+      -- Valid again (the offending byte was deleted): leave the latch by publishing the
+      -- whole text, since the deltas made while latched were never sent.
+      self.unshareable = false
+      self.dirty = true
+      self:resync()
+      return
+    end
     if not self.unshareable then
       self.unshareable = true
-      -- Scheduled: an ERROR notify inside `on_bytes` raises into the editing call that
-      -- triggered it, reporting the person's own paste as failed.
-      vim.schedule(function()
-        vim.notify(
-          'selvage: ' .. self.path .. ' is not valid UTF-8, so it is not shared.',
-          vim.log.levels.ERROR
-        )
-      end)
+      say_unshareable(self)
     end
     self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
     self.len16 = utf16.lengths(self.lines)
