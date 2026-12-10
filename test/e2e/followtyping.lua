@@ -101,9 +101,9 @@ server = vim.system({ binary, '--listen', '127.0.0.1:0' }, {
     server_stderr = server_stderr .. (data or '')
   end,
 })
-vim.wait(10000, function()
+check('the server says where it listens', vim.wait(10000, function()
   return address ~= nil
-end, 20)
+end, 20), true)
 if address == nil then
   finish()
 end

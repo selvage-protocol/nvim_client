@@ -1922,8 +1922,9 @@ check(
   winbar():find('Disconnecting', 1, true) ~= nil,
   true
 )
+local before_replace = winbar()
 handlers().on_message({ type = 'report', report = { kind = 'hostAway', line = 'Ada left the session · Disconnecting in 29s' } })
-check('  and each reading replaces the last', winbar():find('Disconnecting', 1, true) ~= nil, true)
+check('  and each reading replaces the last', winbar() ~= before_replace and winbar():find('Disconnecting', 1, true) ~= nil, true)
 check('  without saying it again', #notices, before_detached + 1)
 -- The room's own membership is the all-clear as well as the departure: `host.attached` is the
 -- only frame that says the host is back, so a guest whose socket was down when it arrived is
@@ -1967,8 +1968,9 @@ end
 detached('Ada left the session · Disconnecting in 4s')
 check('a floating window is given no row of the session\'s', own_row(float_window), '')
 check('  and the window the person is in carries it', winbar():find('Disconnecting', 1, true) ~= nil, true)
+local before_float_reading = winbar()
 handlers().on_message({ type = 'report', report = { kind = 'hostAway', line = 'Ada left the session · Disconnecting in 3s' } })
-check('  and the countdown keeps moving with one on screen', winbar():find('Disconnecting', 1, true) ~= nil, true)
+check('  and the countdown keeps moving with one on screen', winbar() ~= before_float_reading and winbar():find('Disconnecting', 1, true) ~= nil, true)
 check('  and the float still has no row of the session\'s', own_row(float_window), '')
 attached()
 check('  and the row leaves the window when the countdown ends', winbar():find('Disconnecting', 1, true), nil)
@@ -2656,13 +2658,13 @@ end
 handlers().on_message({ type = 'words', words = vim.json.decode(table.concat(vim.fn.readfile('test/lua/words.json'), '\n')) })
 handlers().on_message({ type = 'status', state = 'hosting', role = 'host', roomId = 'r-peers', invite = 'ws://127.0.0.1:1/session?room=r-peers&token=t' })
 room({})
-check('a session holding an invite link keeps it off the row', row() ~= own_winbar, true)
+check('a session holding an invite link keeps it off the row', row():find('ws://127.0.0.1:1/session?room=r-peers&token=t', 1, true) == nil and row():find('token=t', 1, true) == nil, true)
 local before_command = #notices
 vim.cmd('SelvageCopyInvite')
 check('  and the command copies it', vim.fn.getreg('"'):find('r-peers', 1, true) ~= nil, true)
 check('  saying so once', #notices, before_command + 1)
 check('  in a notification', notices[#notices].message, 'selvage: invite link copied.')
-check('  and leaves the row as it was', row() ~= own_winbar, true)
+check('  and leaves the row as it was', row():find('ws://127.0.0.1:1/session?room=r-peers&token=t', 1, true) == nil and row():find('token=t', 1, true) == nil, true)
 vim.fn.setreg = real_setreg
 selvage.leave()
 check('leaving takes the row with it', row(), own_winbar)
