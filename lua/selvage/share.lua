@@ -46,11 +46,18 @@ end
 ---
 --- @param event table
 local function document_wiped(event)
-  local document = document_for_buf(event.buf)
-  if document == nil then
-    return
+  -- Every document attached to this buffer goes: a buffer renamed while shared can hold two
+  -- room paths, and releasing only the first match would leave the second attached to a wiped
+  -- buffer for the rest of the session, answering every peer edit with a refusal.
+  local gone = {}
+  for path, document in pairs(state.documents) do
+    if document.bufnr == event.buf then
+      gone[#gone + 1] = path
+    end
   end
-  let_go(document)
+  for _, path in ipairs(gone) do
+    let_go(state.documents[path])
+  end
 end
 
 --- The folder this session's grant is rooted at: where the person stood when they started it.
@@ -151,7 +158,7 @@ end
 --- (`vendor/bridge/grant.ts`, and `MAX_GRANT_PATH_BYTES` is mirrored the same way in
 --- `mirror.lua`). A file past it is one the companion refuses for its size before it reads a byte,
 --- so the share path does not read one either.
-local MAX_FILE_BYTES = 1024 * 1024
+local MAX_FILE_BYTES = 1048576
 
 --- Whether a session may carry the file a buffer is named for: its **bytes**, as they stand on
 --- disk, are text — no NUL byte, and well-formed UTF-8. The same gate the companion applies to a
@@ -325,7 +332,9 @@ local function share(bufnr, path)
   local document = Document.new(bufnr, path, function(message)
     -- The change goes first: the document's version has already moved, so nothing after this
     -- line may stand between the edit and the room.
-    state.process:send(message)
+    if state.process ~= nil then
+      state.process:send(message)
+    end
     -- A local edit of a shared document ends a follow: with the caret moved by the follow,
     -- typing and following are in direct conflict, and the keystroke has already chosen the
     -- place. A remote edit never reaches this closure — `Document:apply` writes the buffer

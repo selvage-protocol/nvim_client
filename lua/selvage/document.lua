@@ -78,6 +78,13 @@ function Document.new(bufnr, path, send)
     -- A remote edit changes the buffer too, and that change is not news for the room.
     applying = false,
     detached = false,
+    -- Whether the last change to arrive here came from the room rather than the person.
+    -- `nvim_buf_set_text` sets the buffer's `modified` flag either way, so this, not that
+    -- flag, is what tells the session whether the buffer holds unsaved work of the person's.
+    applied = false,
+    -- Set once the buffer's text stops being valid UTF-8: the document is not shared from
+    -- then on, and the shadow is kept equal to the buffer so offsets stay honest.
+    unshareable = false,
     -- `modifiable` as the session took it, or nil while the flag is the person's own. See
     -- `set_read_only`: a `viewer`'s buffer has to refuse a keystroke and still take the room's
     -- text, and one flag cannot do both without knowing which of the two a write is.
@@ -319,6 +326,12 @@ function Document:apply(edit)
   if edit.version ~= self.version then
     return false
   end
+  -- A malformed range is refused: a negative start or an end before the start cannot have
+  -- been computed against this text. An end past the text clamps in `position` below, as it
+  -- has always done for a buffer whose last newline the room counts differently.
+  if edit.start < 0 or edit['end'] < edit.start then
+    return false
+  end
   -- The range counts the document's text, whose lines are the buffer's: a text ending in a
   -- newline ends in an empty last line, and one without ends in its last line of content.
   -- Either way the range lands on rows the lines API addresses, so it is mapped and written
@@ -333,6 +346,11 @@ function Document:apply(edit)
   if held ~= nil then
     vim.bo[self.bufnr].modifiable = true
   end
+  -- An undo boundary first, so one `u` by the person reverts this room edit alone. Without
+  -- it, consecutive `nvim_buf_set_text` calls (theirs and the person's typing) share one undo
+  -- block, and a single undo reverts a peer's edit together with the person's own keystrokes,
+  -- publishing both reverts to the room as if the person had typed them.
+  pcall(vim.cmd, 'let &undolevels = &undolevels')
   self.applying = true
   local ok, err = pcall(
     api.nvim_buf_set_text,
@@ -353,6 +371,7 @@ function Document:apply(edit)
   end
   self:reshadow(first, last, api.nvim_buf_get_lines(self.bufnr, first, first + #replacement, true))
   self.version = self.version + 1
+  self.applied = true
   return true
 end
 
@@ -565,7 +584,31 @@ function Document:on_bytes(
     text = '\n' .. text
   end
 
+  -- Text that is not valid UTF-8 is not shared: the companion reads its input as UTF-8, so
+  -- the byte would reach the room as U+FFFD while the buffer keeps the original, and the two
+  -- texts would differ forever at matching versions. Once this document holds such a byte it
+  -- stops being shared: the shadow is re-read whole so offsets stay honest, nothing is sent
+  -- and the version does not move.
+  if self.unshareable or not utf16.valid(text) then
+    if not self.unshareable then
+      self.unshareable = true
+      vim.notify(
+        'selvage: ' .. self.path .. ' is not valid UTF-8, so it is not shared.',
+        vim.log.levels.ERROR
+      )
+    end
+    self.lines = api.nvim_buf_get_lines(self.bufnr, 0, -1, true)
+    self.len16 = utf16.lengths(self.lines)
+    local total = 0
+    for index = 1, #self.len16 do
+      total = total + self.len16[index]
+    end
+    self.prefix_end = total + #self.lines
+    self.applied = false
+    return
+  end
   self:reshadow(start_row, old_end_row, rows)
+  self.applied = false
   self.version = self.version + 1
   self.send({ type = 'change', path = self.path, start = from, ['end'] = to, text = text })
 end

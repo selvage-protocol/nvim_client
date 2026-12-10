@@ -253,6 +253,22 @@ local function land_windows(bufnrs)
   end
 end
 
+--- Whether the person, not the room, has unsaved changes in this buffer.
+---
+--- The buffer's `modified` flag alone does not say: applying a room edit sets it too, and a
+--- `selvage://` buffer's flag is never cleared by a save, so a guest who typed nothing would
+--- read as holding unsaved work. A shared document knows which side changed it last.
+local function person_edited(bufnr)
+  if not vim.bo[bufnr].modified then
+    return false
+  end
+  for _, document in pairs(state.documents) do
+    if document.bufnr == bufnr then
+      return not document.applied
+    end
+  end
+  return true
+end
 --- A room that dies under a person leaves no window showing it.
 ---
 --- The room's buffers are the room's, and when the room is gone they are nobody's: a window still
@@ -269,7 +285,7 @@ local function land_room_buffers(held)
   local kept = 0
   for _, bufnr in ipairs(held) do
     if api.nvim_buf_is_valid(bufnr) then
-      if vim.bo[bufnr].modified then
+      if person_edited(bufnr) then
         kept = kept + 1
       else
         pcall(api.nvim_buf_delete, bufnr, { force = true })
@@ -311,7 +327,7 @@ local function drop_documents(paths)
   for _, path in ipairs(paths) do
     local document = state.documents[path]
     state.dropped[path] = true
-    if vim.bo[document.bufnr].modified then
+    if person_edited(document.bufnr) then
       let_go(document)
       state.unlisted[path] = true
       notify(
