@@ -63,7 +63,6 @@ check(
 -- a path that does not run is a sentence the caller can show.
 
 local system = vim.system
-local asked = nil
 
 --- What a `vim.system` call answers with.
 local function answers(stdout, code)
@@ -74,8 +73,7 @@ local function answers(stdout, code)
   }
 end
 
-vim.system = function(command, options)
-  asked = command
+vim.system = function()
   return answers('v22.18.0\n', 0)
 end
 
@@ -234,5 +232,64 @@ vim.fn.filereadable = filereadable
 vim.fn.jobstart = jobstart
 vim.system = system
 
+
+-- The `:checkhealth` report wiring and its manifest reading: it starts under the plugin's
+-- name, counts the companion's dependencies installed when the manifest's packages are beside
+-- it, and names a missing one when a half-finished `npm ci` left `node_modules` short. The
+-- floors the report reads are pinned above; this is the report itself.
+local reported = {}
+local health_report = vim.health
+local isdirectory = vim.fn.isdirectory
+vim.health = {
+  start = function(name)
+    reported[#reported + 1] = 'start ' .. name
+  end,
+  ok = function(message)
+    reported[#reported + 1] = 'ok ' .. message
+  end,
+  warn = function(message)
+    reported[#reported + 1] = 'warn ' .. message
+  end,
+  error = function(message)
+    reported[#reported + 1] = 'error ' .. message
+  end,
+}
+local function reported_has(fragment)
+  for _, line in ipairs(reported) do
+    if line:find(fragment, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+vim.system = function()
+  return answers('v22.18.0\n', 0)
+end
+vim.fn.exepath = function()
+  return '/usr/bin/node'
+end
+vim.fn.isdirectory = function()
+  return 1
+end
+require('selvage.health').check()
+check('the report starts under the plugin\'s name', reported[1], 'start selvage')
+check(
+  '  and counts the companion\'s dependencies installed',
+  reported_has("ok the companion's dependencies are installed."),
+  true
+)
+vim.fn.isdirectory = function(path)
+  return path:find('node_modules/yjs', 1, true) ~= nil and 0 or 1
+end
+require('selvage.health').check()
+check(
+  '  and names a package a half-finished `npm ci` left out',
+  reported_has('run `npm ci` in ') and reported_has('(yjs)'),
+  true
+)
+vim.health = health_report
+vim.fn.isdirectory = isdirectory
+vim.system = system
+vim.fn.exepath = exepath
 
 harness.finish()

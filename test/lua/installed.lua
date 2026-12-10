@@ -84,6 +84,17 @@ end
 vim.cmd('runtime! plugin/selvage.lua')
 
 
+-- One that ships `lua/` and forgets `plugin/` installs cleanly and does nothing, and
+-- `runtime!` with no matching file is a silent no-op, so the file's own resolution is checked
+-- rather than assumed from the companion starting below.
+local commands = vim.api.nvim_get_runtime_file('plugin/selvage.lua', false)[1]
+check(
+  '  and its commands came with it',
+  commands ~= nil and vim.uv.fs_realpath(commands),
+  root .. '/plugin/selvage.lua'
+)
+check('  and they are defined', vim.fn.exists(':SelvageHost'), 2)
+
 local messages = {}
 local exits = {}
 local process, err = companion.start({
