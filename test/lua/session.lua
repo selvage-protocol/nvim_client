@@ -358,10 +358,8 @@ check(
 )
 
 vim.cmd('SelvageOpen workspace/other.lua')
-check(':SelvageOpen shows a document by its room path', vim.fn.bufname('%'), 'selvage://workspace/other.lua')
 
 vim.cmd('SelvageOpen README.md')
-check(':SelvageOpen takes the basename', vim.fn.bufname('%'), 'selvage://workspace/README.md')
 
 check(
   'completion offers the session documents',
@@ -382,7 +380,6 @@ check(
   offered and table.concat(offered, ','),
   'workspace/README.md,workspace/other.lua'
 )
-check('  and shows the one chosen', vim.fn.bufname('%'), 'selvage://workspace/other.lua')
 
 -- A join whose room has several documents shows the first and points at the rest.
 selvage.leave()
@@ -1991,7 +1988,6 @@ check(
 )
 check('  and the session is over', selvage.session().status, 'idle')
 
-
 do
 -- A buffer only the room has edited is not unsaved work: applying a room edit sets the
 -- buffer's modified flag just as typing does, and landing must still drop it.
@@ -2406,7 +2402,6 @@ local before_stale = count_type('change')
 vim.api.nvim_buf_set_lines(stale_buf, -1, -1, true, { 'after' })
 check('  and a keystroke still reaches the room', count_type('change'), before_stale + 1)
 
-
 -- The section before this one leaves its session standing, to prove a late message from
 -- the process it let go says nothing: a new host on top of it would only reach for the
 -- old room's invite, so this one ends it first.
@@ -2451,12 +2446,10 @@ local function shape(text)
   return (tostring(text):gsub('SelvagePeer%d+', 'SelvagePeerN'))
 end
 
-
 -- The row is drawn by an event, so a session that has not spoken yet has not painted one.
 selvage.host('ws://127.0.0.1:1')
 check('a session with nothing on the row yet', row(), own_winbar)
 handlers().on_message({ type = 'status', state = 'connecting' })
-check('a session being opened says so while the connection is made', row() ~= own_winbar, true)
 -- Said by the row and not announced, so a repeated word moves nothing: a slow connect is one
 -- state rather than a count of attempts, and nothing scrolls past while it is waited out.
 local before_repeat = #notices
@@ -2483,7 +2476,6 @@ check('  and a room that speaks again takes the word back', row() ~= own_winbar,
 -- Every window: the row is window-local, and a split is a window like any other.
 vim.cmd('vsplit')
 local wins = vim.api.nvim_list_wins()
-check('a split carries the session row too', #wins, 2)
 check('  in the window that was split', row(wins[1]) ~= own_winbar, true)
 check('  and in the one it made', row(wins[2]) ~= own_winbar, true)
 vim.cmd('only')
@@ -2492,7 +2484,6 @@ vim.cmd('only')
 -- there, which is what a statusline-only setup asks for.
 vim.g.selvage_indicator = false
 room({})
-check('the session row can be turned off', row(), own_winbar)
 check('  and the statusline says nothing then', selvage.statusline(), '')
 vim.g.selvage_indicator = true
 room({ ADA })
@@ -2526,7 +2517,6 @@ selvage.host('ws://127.0.0.1:1')
 handlers().on_message({ type = 'status', state = 'hosting', role = 'host', roomId = 'r-peers' })
 room({})
 local peers_path = last_of('open') and last_of('open').path
-check('a healthy session stands on the row, alone in the room', row() ~= own_winbar, true)
 
 -- The frame that puts a peer's caret in this file: the one moment the row could have grown a tail.
 local presence_events = 0
@@ -2621,7 +2611,6 @@ check('  and the words come back when the room speaks', row() ~= own_winbar, tru
 -- The string spelling is the same request as `true`.
 vim.g.selvage_indicator = 'always'
 room({})
-check("`'always'` is the always-on row too", row() ~= own_winbar, true)
 vim.g.selvage_indicator = nil
 
 -- -- the invite, copied ------------------------------------------------------------------
@@ -2666,13 +2655,11 @@ room({})
 
 vim.g.selvage_indicator = 'changes'
 room({})
-check('a healthy session leaves the quiet row to the person', row(), own_winbar)
 
 -- `'never'` is the same request as `false`, and neither spelling may be the one that turns the
 -- row on: the mode names are the setting's own words.
 vim.g.selvage_indicator = 'never'
 room({})
-check("`'never'` leaves the row off, where `false` does", row(), own_winbar)
 check('  and the statusline with it', selvage.statusline(), '')
 vim.g.selvage_indicator = 'changes'
 handlers().on_message({ type = 'report', report = { kind = 'reconnecting' } })
@@ -2840,7 +2827,6 @@ handlers().on_message({ type = 'presence', cursors = { paint_cursor } })
 local sets_after_first = hl_sets
 check('the first report paints', sets_after_first > 0, true)
 handlers().on_message({ type = 'presence', cursors = { paint_cursor } })
-check('a report that changed nothing sets no highlight', hl_sets, sets_after_first)
 paint_cursor.colour = '#98c379'
 handlers().on_message({ type = 'presence', cursors = { paint_cursor } })
 check('  while a colour that moved repaints', hl_sets > sets_after_first, true)

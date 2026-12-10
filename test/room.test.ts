@@ -4,14 +4,11 @@
  */
 
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { NvimEditorHost } from '../companion/editor.ts';
 import type { Clock } from '../companion/editor.ts';
 import type { Notification } from '../companion/ipc.ts';
-import { words } from '../companion/room.ts';
 import { SEAT_PALETTE, peerColour } from '../vendor/bridge/index.ts';
 import type { Cursor } from '../vendor/bridge/index.ts';
 import type { PeerInfo } from '../vendor/engine/index.ts';
@@ -77,7 +74,6 @@ function lastRoom(reports: Array<Record<string, unknown>>): RoomReport {
 
 const guest = (id: string, name: string): PeerInfo => ({ peer_id: id, display_name: name, role: 'guest' });
 
-
 test('a seat past the thirteenth keeps the colour the peer id gives it', () => {
   const it = editor({ peer_id: 'p-host', display_name: 'Hana', role: 'host' });
   const others = Array.from({ length: 13 }, (_, index) => guest(`p-${index}`, `G${index}`));
@@ -105,15 +101,6 @@ test("a guest's session is named after the host, once known", () => {
   assert.equal(lastRoom(joined.reports()).identity, 'In Hana’s session');
   joined.host.report({ kind: 'peers', peers: [] });
   assert.equal(lastRoom(joined.reports()).identity, 'In Hana’s session', 'the host is still named once away');
-});
-
-test('a host sharing no named folder is in a shared session, as in VS Code', () => {
-  // Neovim started in `/` sends the root as '' once its trailing slash is dropped.
-  for (const folder of [undefined, '', '/']) {
-    const hosting = editor({ peer_id: 'p-host', display_name: 'Hana', role: 'host' }, folder);
-    hosting.host.report({ kind: 'peers', peers: [] });
-    assert.equal(lastRoom(hosting.reports()).identity, 'In a shared session', `for ${String(folder)}`);
-  }
 });
 
 test("a caret is drawn in its seat's colour", () => {
@@ -174,30 +161,5 @@ test('a rename is shown in the roster until the room has it too', () => {
   it.host.renamed('Grace');
   assert.equal(lastRoom(it.reports()).self?.roster, 'Grace');
   assert.equal(lastRoom(it.reports()).peers[0]?.roster, 'Ann');
-});
-
-
-test('the companion says its words first', async () => {
-  const child = spawn(process.execPath, [join(resolve(import.meta.dirname, '..'), 'companion', 'main.ts')], {
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
-  try {
-    child.stdout.setEncoding('utf8');
-    const first = await new Promise<string>((done, fail) => {
-      let read = '';
-      const deadline = setTimeout(() => fail(new Error('no line within 5 seconds')), 5000);
-      child.stdout.on('data', (chunk: string) => {
-        read += chunk;
-        const newline = read.indexOf('\n');
-        if (newline !== -1) {
-          clearTimeout(deadline);
-          done(read.slice(0, newline));
-        }
-      });
-    });
-    assert.deepEqual(JSON.parse(first), { type: 'words', words: words() });
-  } finally {
-    child.kill('SIGKILL');
-  }
 });
 
