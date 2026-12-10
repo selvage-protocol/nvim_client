@@ -272,6 +272,14 @@ function Document:reshadow(first, last, replacement)
       end
     end
   end
+    -- A splice can leave the rebuilt span as a small block beside full ones, and repeated
+    -- split-and-shrink edits would grow the block count while the row count stays put, so
+    -- every walk would step over more blocks than the rows justify. Past a small margin
+    -- over the count a fresh partitioning would have, partition the shadow again.
+    local ideal = math.floor((#lines + BLOCK_ROWS - 1) / BLOCK_ROWS)
+    if #sizes > ideal + 8 then
+      self.blk_size, self.blk_wt = build_blocks(len16)
+    end
 end
 
 --- Makes this document the room's to write and not the person's, or gives it back.

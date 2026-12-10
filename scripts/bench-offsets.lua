@@ -22,6 +22,9 @@ vim.opt.runtimepath:prepend(vim.fn.getcwd())
 local Document = require('selvage.document')
 
 local count = tonumber(_G.arg and _G.arg[1]) or 20000
+if count < 2 then
+  error('bench-offsets needs at least 2 lines: it measures the last row and the one before it')
+end
 local reps = 5
 local batch = 2000
 

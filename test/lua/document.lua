@@ -537,6 +537,32 @@ check('position at the end after boundary reshapes lands on the last row', end_r
 check('  and at its last byte column', end_col, #boundary.lines[#boundary.lines])
 check('offset at the last row after boundary reshapes', boundary:offset(last_row, #boundary.lines[#boundary.lines]), naive_offset(boundary, #boundary.lines) - 1)
 
+-- -- repeated split-and-shrink edits keep the block count bounded -------------------------
+--
+-- Growing a span by 129 rows leaves a 129-row block at its end, and shrinking that block
+-- back to almost nothing leaves the small block in place. Repeated at the same spot, the
+-- index would gain a block per cycle while the row count barely moves, and every walk to
+-- the end would step over each leftover. The index repartitions itself past a small
+-- margin over a fresh build, so the count stays near the ideal and the walks stay honest.
+local fragile_lines = {}
+for index = 1, 2000 do
+  fragile_lines[index] = 'row ' .. index
+end
+local fragile_buf = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_buf_set_lines(fragile_buf, 0, -1, true, fragile_lines)
+local fragile = Document.new(fragile_buf, 'fragile.txt', function() end)
+for _ = 1, 60 do
+  local inserted = {}
+  for index = 1, 129 do
+    inserted[index] = 'new ' .. index
+  end
+  fragile:reshadow(256, 255, inserted)
+  fragile:reshadow(512, 639, { 'kept' })
+end
+check('the block count stays near the fresh-build ideal after split-and-shrink cycles', #fragile.blk_size <= 20, true)
+check('prefix_end after split-and-shrink cycles', fragile.prefix_end, naive_offset(fragile, #fragile.lines))
+check('prefix at the last row after split-and-shrink cycles', fragile:prefix(#fragile.lines - 1), naive_offset(fragile, #fragile.lines - 1))
+
 -- -- UTF-8 validity --------------------------------------------------------------
 --
 -- The companion decodes its stdin as UTF-8, so the front-end has to know which texts it can
