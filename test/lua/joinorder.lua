@@ -14,16 +14,8 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 vim.cmd('runtime! plugin/selvage.lua')
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 local sent = {}
 local handlers = nil
@@ -143,5 +135,4 @@ check('  because an autocommand closed one there', closed_mid_loop, true)
 
 selvage.leave()
 
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()

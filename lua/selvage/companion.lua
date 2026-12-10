@@ -34,7 +34,7 @@ local STOP_POLL_MS = 50
 --- JSON line, so a bound below that would refuse real work, and no bound at all lets one runaway
 --- write — or a companion whose framing has gone wrong — grow this process's memory for as long
 --- as it keeps writing. Past it the line is shed to the newline that ends it, and said once.
-local MAX_LINE_BYTES = 32 * 1024 * 1024
+local MAX_LINE_BYTES = 33554432
 
 --- Starts the companion.
 --- @param handlers table on_message(message), on_exit(code)

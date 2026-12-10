@@ -13,16 +13,8 @@ vim.opt.runtimepath:prepend(vim.fn.getcwd())
 local Document = require('selvage.document')
 local utf16 = require('selvage.utf16')
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 --- A shared document over a scratch buffer, and the messages it has sent.
 local function document(lines)
@@ -36,9 +28,7 @@ local function document(lines)
   return shared, bufnr, sent
 end
 
-local function buffer_text(bufnr)
-  return table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, true), '\n')
-end
+local buffer_text = harness.buffer_text
 
 local function change(message)
   return ('%d..%d %s'):format(message.start, message['end'], vim.inspect(message.text))
@@ -354,6 +344,35 @@ check(
 local echoed, _, echoed_sent = document({ 'a' })
 apply(echoed, { start = 0, ['end'] = 0, text = 'z' })
 check('a remote edit is not reported back as a local one', #echoed_sent, 0)
+-- -- undo, and a document that stops being shareable --------------------------------------
+--
+-- One undo after a room edit reverts that edit alone: the boundary `apply` forces keeps the
+-- person's preceding keystroke in its own block, instead of both reverting together and
+-- publishing the peer's text being taken back as if the person had typed it.
+local undone, undone_buf = document({ 'alpha', 'beta' })
+vim.api.nvim_buf_set_text(undone_buf, 0, 5, 0, 5, { 'X' })
+apply(undone, { start = 7, ['end'] = 11, text = 'BETA' })
+check('a room edit applied after a keystroke', buffer_text(undone_buf), 'alphaX\nBETA')
+vim.api.nvim_buf_call(undone_buf, function()
+  vim.cmd('undo')
+end)
+check('one undo reverts the room edit alone', buffer_text(undone_buf), 'alphaX\nbeta')
+
+-- Invalid UTF-8 stops sharing: nothing is sent for the byte, room edits are refused while
+-- latched, and deleting the byte publishes the whole text again.
+local bad, bad_buf, bad_sent = document({ 'abc' })
+vim.api.nvim_buf_set_text(bad_buf, 0, 1, 0, 1, { 'a\255b' })
+check('an invalid byte is not sent', #bad_sent, 0)
+check('the document is latched unshareable', bad.unshareable, true)
+check(
+  'a room edit is refused while latched',
+  apply(bad, { start = 0, ['end'] = 0, text = 'room ' }),
+  false
+)
+vim.api.nvim_buf_set_lines(bad_buf, 0, 1, true, { 'abc' })
+check('deleting the byte publishes the whole text again', bad_sent[#bad_sent] and bad_sent[#bad_sent].text, 'abc')
+check('and the latch is cleared', bad.unshareable, false)
+
 
 -- -- a document the session has let go ----------------------------------------
 
@@ -501,6 +520,68 @@ if spread >= 2.5 then
 end
 check('a rebuild costs no more at the top of the document than at the bottom', spread < 2.5, true)
 
+-- -- offsets after a reshape crosses a block boundary ----------------------------------
+--
+-- The block index answers prefix sums from per-block weights, so a reshape that grows or
+-- shrinks the row count across a 256-row boundary leaves the walks honest only if the
+-- spanned blocks were rebuilt to match the shadow. Each answer is checked against a naive
+-- sum over the shadow's own lines, which is what the walks replaced.
+local boundary_lines = {}
+for index = 1, 600 do
+  boundary_lines[index] = 'row ' .. index .. ' ' .. string.rep('x', index % 7)
+end
+local boundary_buf = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_buf_set_lines(boundary_buf, 0, -1, true, boundary_lines)
+local boundary = Document.new(boundary_buf, 'boundary.txt', function() end)
+
+local function naive_offset(doc, row)
+  local lens = utf16.lengths(doc.lines)
+  local total = 0
+  for index = 1, row do
+    total = total + lens[index] + 1
+  end
+  return total
+end
+
+boundary:reshadow(254, 257, { 'a', 'bbbb', 'cc' })
+boundary:reshadow(255, 255, { 'x', 'yy', 'zzz', 'wwww', 'v', 'uu' })
+boundary:reshadow(#boundary.lines - 1, #boundary.lines - 1, { 'tail row' })
+for _, row in ipairs({ 0, 255, 256, 257, #boundary.lines - 1 }) do
+  check('prefix at row ' .. row .. ' after boundary reshapes', boundary:prefix(row), naive_offset(boundary, row))
+end
+check('prefix_end after boundary reshapes', boundary.prefix_end, naive_offset(boundary, #boundary.lines))
+local last_row = #boundary.lines - 1
+local end_row, end_col = boundary:position(boundary.prefix_end - 1)
+check('position at the end after boundary reshapes lands on the last row', end_row, last_row)
+check('  and at its last byte column', end_col, #boundary.lines[#boundary.lines])
+check('offset at the last row after boundary reshapes', boundary:offset(last_row, #boundary.lines[#boundary.lines]), naive_offset(boundary, #boundary.lines) - 1)
+
+-- -- repeated split-and-shrink edits keep the block count bounded -------------------------
+--
+-- Growing a span by 129 rows leaves a 129-row block at its end, and shrinking that block
+-- back to almost nothing leaves the small block in place. Repeated at the same spot, the
+-- index would gain a block per cycle while the row count barely moves, and every walk to
+-- the end would step over each leftover. The index repartitions itself past a small
+-- margin over a fresh build, so the count stays near the ideal and the walks stay honest.
+local fragile_lines = {}
+for index = 1, 2000 do
+  fragile_lines[index] = 'row ' .. index
+end
+local fragile_buf = vim.api.nvim_create_buf(false, true)
+vim.api.nvim_buf_set_lines(fragile_buf, 0, -1, true, fragile_lines)
+local fragile = Document.new(fragile_buf, 'fragile.txt', function() end)
+for _ = 1, 60 do
+  local inserted = {}
+  for index = 1, 129 do
+    inserted[index] = 'new ' .. index
+  end
+  fragile:reshadow(256, 255, inserted)
+  fragile:reshadow(512, 639, { 'kept' })
+end
+check('the block count stays near the fresh-build ideal after split-and-shrink cycles', #fragile.blk_size <= 20, true)
+check('prefix_end after split-and-shrink cycles', fragile.prefix_end, naive_offset(fragile, #fragile.lines))
+check('prefix at the last row after split-and-shrink cycles', fragile:prefix(#fragile.lines - 1), naive_offset(fragile, #fragile.lines - 1))
+
 -- -- UTF-8 validity --------------------------------------------------------------
 --
 -- The companion decodes its stdin as UTF-8, so the front-end has to know which texts it can
@@ -608,5 +689,4 @@ do
   end
 end
 
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()

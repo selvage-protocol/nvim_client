@@ -174,7 +174,7 @@ export type Notification =
  * next newline and says so once per line, through `onDrop`; what was shed never reaches
  * `onLine`.
  */
-export const MAX_IPC_LINE_BYTES = 32 * 1024 * 1024;
+export const MAX_IPC_LINE_BYTES = 33554432;
 
 /** Reads newline-delimited JSON off a byte stream. */
 export class LineReader {

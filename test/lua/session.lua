@@ -16,16 +16,8 @@ vim.cmd('runtime! plugin/selvage.lua')
 -- and puts this one back when it is done.
 vim.g.selvage_display_name = 'Test User'
 
-local failures = 0
-
-local function check(name, got, want)
-  if got == want then
-    print('ok   ' .. name)
-  else
-    failures = failures + 1
-    print(('FAIL %s\n  got  %s\n  want %s'):format(name, vim.inspect(got), vim.inspect(want)))
-  end
-end
+local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
+local check = harness.check
 
 --- What the editor would draw a group's foreground or background with on a terminal that has
 --- no truecolor, as Vim's own cterm attribute for it. Empty when the group carries only a gui
@@ -36,24 +28,7 @@ end
 
 --- Replaces the companion with one that records what it is asked to send and answers nothing,
 --- so that a test can say what a session did without a process on the other end of a pipe.
-local function stub_companion()
-  local sent = {}
-  local handlers = nil
-  package.loaded['selvage.companion'] = {
-    start = function(given)
-      handlers = given
-      return {
-        send = function(_, message)
-          sent[#sent + 1] = message
-        end,
-        stop = function() end,
-      }
-    end,
-  }
-  return sent, function()
-    return handlers
-  end
-end
+local stub_companion = harness.stub_companion
 
 local sent, handlers = stub_companion()
 local selvage = require('selvage')
@@ -103,11 +78,7 @@ check(
 -- the room takes, so the process outlives the command. Whatever it exits with is then not an
 -- error to report: the session asked it to go, and killed it if it had not gone on its own.
 
-local notices = {}
-local notify = vim.notify
-vim.notify = function(message, level)
-  notices[#notices + 1] = { message = message, level = level }
-end
+local notices, notify = harness.capture_notices()
 
 local function errors()
   local count = 0
@@ -121,12 +92,7 @@ end
 
 --- The notice, if any, a command added since `from`.
 local function said_since(from, needle)
-  for index = from + 1, #notices do
-    if notices[index].message:find(needle, 1, true) ~= nil then
-      return notices[index].message
-    end
-  end
-  return nil
+  return harness.said_since(notices, from, needle)
 end
 
 --- How many messages of `kind` this session sent for `path` since `from`. The buffers a session
@@ -645,22 +611,11 @@ end
 -- selection arrive as a report and are drawn where the peer is.
 
 local function count_type(kind)
-  local count = 0
-  for _, message in ipairs(sent) do
-    if message.type == kind then
-      count = count + 1
-    end
-  end
-  return count
+  return harness.count_type(sent, kind)
 end
 
 local function last_of(kind)
-  for index = #sent, 1, -1 do
-    if sent[index].type == kind then
-      return sent[index]
-    end
-  end
-  return nil
+  return harness.last_of(sent, kind)
 end
 
 selvage.leave()
@@ -2036,6 +1991,34 @@ check(
 )
 check('  and the session is over', selvage.session().status, 'idle')
 
+
+do
+-- A buffer only the room has edited is not unsaved work: applying a room edit sets the
+-- buffer's modified flag just as typing does, and landing must still drop it.
+selvage.join('ws://127.0.0.1:1/session?room=r-land3&token=t')
+handlers().on_message({ type = 'status', state = 'joined', role = 'guest', roomId = 'r-land3' })
+handlers().on_message({
+  type = 'report',
+  report = { kind = 'grant', paths = { 'room/three.txt' } },
+})
+vim.cmd('SelvageOpen room/three.txt')
+local three_buf = vim.api.nvim_get_current_buf()
+handlers().on_message({
+  type = 'applyEdit',
+  id = 791,
+  path = 'room/three.txt',
+  start = 0,
+  ['end'] = 0,
+  text = 'from the room',
+  version = 0,
+})
+check('  a room edit alone leaves the buffer modified', vim.bo[three_buf].modified, true)
+handlers().on_message({
+  type = 'report',
+  report = { kind = 'roomGone', reason = 'host did not return', sentence = 'The session ended (host did not return).' },
+})
+check('  and the room-only buffer is gone, not kept', vim.api.nvim_buf_is_valid(three_buf), false)
+end
 -- With nothing changed, the room's buffers all go and there is nothing to say.
 selvage.join('ws://127.0.0.1:1/session?room=r-land2&token=t')
 handlers().on_message({ type = 'status', state = 'joined', role = 'guest', roomId = 'r-land2' })
@@ -2997,5 +2980,4 @@ check('  and leaving puts back the false it found', vim.bo[held_buf].modifiable,
 
 vim.notify = notify
 
-print(failures == 0 and 'ALL OK' or (failures .. ' FAILED'))
-os.exit(failures == 0 and 0 or 1)
+harness.finish()

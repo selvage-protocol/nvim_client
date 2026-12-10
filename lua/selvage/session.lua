@@ -253,6 +253,31 @@ local function land_windows(bufnrs)
   end
 end
 
+--- Whether the person, not the room, has unsaved changes in this buffer.
+---
+--- The buffer's `modified` flag alone does not say: applying a room edit sets it too, and a
+--- `selvage://` buffer's flag is never cleared by a save, so a guest who typed nothing would
+--- read as holding unsaved work. A shared document's own dirty flag knows: set by the
+--- person's typing, cleared by a write, and never cleared by a room edit landing after it.
+local function person_edited(bufnr)
+  if not vim.bo[bufnr].modified then
+    return false
+  end
+  local shared = false
+  for _, document in pairs(state.documents) do
+    if document.bufnr == bufnr then
+      -- Any document on this buffer holding the person's unsaved typing keeps it: one
+      -- buffer can carry two room paths after a rename, and iteration order must not
+      -- decide whose flag answers.
+      shared = true
+      if document.dirty == true then
+        return true
+      end
+    end
+  end
+  return not shared
+end
+
 --- A room that dies under a person leaves no window showing it.
 ---
 --- The room's buffers are the room's, and when the room is gone they are nobody's: a window still
@@ -261,7 +286,7 @@ end
 --- holding their own unsaved changes is kept in the buffer list and said so: the session can no
 --- longer save it, so dropping it would drop their text, and silence would hide where it went.
 --- (`:SelvageLeave` and a new host or join are not this: the room lives on, and the person asked.)
-local function land_room_buffers(held)
+local function land_room_buffers(held, edited)
   if held == nil or #held == 0 then
     return
   end
@@ -269,7 +294,7 @@ local function land_room_buffers(held)
   local kept = 0
   for _, bufnr in ipairs(held) do
     if api.nvim_buf_is_valid(bufnr) then
-      if vim.bo[bufnr].modified then
+      if edited[bufnr] then
         kept = kept + 1
       else
         pcall(api.nvim_buf_delete, bufnr, { force = true })
@@ -311,7 +336,7 @@ local function drop_documents(paths)
   for _, path in ipairs(paths) do
     local document = state.documents[path]
     state.dropped[path] = true
-    if vim.bo[document.bufnr].modified then
+    if person_edited(document.bufnr) then
       let_go(document)
       state.unlisted[path] = true
       notify(
@@ -346,6 +371,16 @@ local function reset(land, keep_mirror)
   state.self_seat = nil
   state.identity = nil
   clear_indicator()
+  -- Resolve who edited what before the documents are forgotten below: afterwards
+  -- `person_edited` finds no document and falls back to the modified flag a room edit
+  -- also sets, which is the guess this landing exists to avoid.
+  local edited = nil
+  if held ~= nil then
+    edited = {}
+    for _, bufnr in ipairs(held) do
+      edited[bufnr] = person_edited(bufnr)
+    end
+  end
   -- A callback left attached would keep sending into a companion that is gone.
   forget_documents()
   clear_presence()
@@ -374,7 +409,7 @@ local function reset(land, keep_mirror)
   end_follow('silent')
   state.pending_go_to = nil
   state.landing_wait = nil
-  land_room_buffers(held)
+  land_room_buffers(held, edited)
   state.role = nil
   state.viewer_said = false
   state.room = nil
