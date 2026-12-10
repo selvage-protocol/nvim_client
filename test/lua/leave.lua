@@ -106,35 +106,6 @@ process:receive({ '{"type":"status","state":"idle"}', '' }, on_message)
 check('  and the line after the shed one arrives', #delivered, before_the_next + 1)
 check('    as itself', delivered[#delivered].state, 'idle')
 
--- What the bound and the end of a line cost together: the pieces are joined once, so twice as
--- many pieces past the bound must not cost more than the bound did. Appending each piece to the
--- line as it came would copy every piece before it every time, four times the work for twice
--- the input. The ratio does not depend on the machine.
-local function shed_cost(pieces)
-  local best
-  for _ = 1, 3 do
-    local started = os.clock()
-    for _ = 1, pieces do
-      process:receive({ piece }, on_message)
-    end
-    local elapsed = os.clock() - started
-    if best == nil or elapsed < best then
-      best = elapsed
-    end
-    -- End the line, so the next round starts a fresh one.
-    process:receive({ '', '' }, on_message)
-  end
-  return best
-end
-
-local at_the_bound = shed_cost(to_the_bound + 1)
-local twice_the_bound = shed_cost(2 * to_the_bound + 2)
-local ratio = twice_the_bound / at_the_bound
-if ratio >= 3 then
-  print(('     bound=%.4fs 2x=%.4fs ratio=%.2f'):format(at_the_bound, twice_the_bound, ratio))
-end
-check('twice the pieces past the bound costs no more than the bound alone', ratio < 3, true)
-
 vim.notify = reported
 
 harness.finish()

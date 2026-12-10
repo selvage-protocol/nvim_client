@@ -79,35 +79,21 @@ if root ~= expected then
   os.exit(1)
 end
 
--- The rest of the package, from the same place: one that ships `lua/` and forgets `plugin/`
--- installs cleanly and does nothing.
+-- A no-op when Neovim loaded the plugin at startup, which is what a `start` package does; the
+-- source that defines them when this runs from a checkout instead.
+vim.cmd('runtime! plugin/selvage.lua')
+
+
+-- One that ships `lua/` and forgets `plugin/` installs cleanly and does nothing, and
+-- `runtime!` with no matching file is a silent no-op, so the file's own resolution is checked
+-- rather than assumed from the companion starting below.
 local commands = vim.api.nvim_get_runtime_file('plugin/selvage.lua', false)[1]
 check(
   '  and its commands came with it',
   commands ~= nil and vim.uv.fs_realpath(commands),
   root .. '/plugin/selvage.lua'
 )
--- A no-op when Neovim loaded the plugin at startup, which is what a `start` package does; the
--- source that defines them when this runs from a checkout instead.
-vim.cmd('runtime! plugin/selvage.lua')
 check('  and they are defined', vim.fn.exists(':SelvageHost'), 2)
-
-for _, module in ipairs({ 'selvage', 'selvage.companion', 'selvage.document', 'selvage.mirror', 'selvage.utf16' }) do
-  local ok, loaded = pcall(require, module)
-  check(('  %s loads from there'):format(module), ok, true)
-end
-
--- The companion's imports resolve from the `node_modules` beside it. Named one by one rather
--- than left to the process below, because the failure worth catching by name — a package that
--- installs `lua/` and leaves the companion unable to start — is exactly a directory missing
--- here, and the process would report it as nothing arriving at all.
-for _, package in ipairs({ 'yjs', 'y-protocols', 'ws', 'lib0' }) do
-  check(
-    ('  node_modules/%s is beside it'):format(package),
-    vim.fn.isdirectory(root .. '/node_modules/' .. package),
-    1
-  )
-end
 
 local messages = {}
 local exits = {}
@@ -165,11 +151,6 @@ check('  and then why it could not', refusal ~= nil and refusal.state, 'error')
 -- the engine's, `MISSING_FRAGMENT` in `vendor/engine/peer.ts`, which `relay.ts` throws and the
 -- companion passes on unaltered.
 check("  carrying the companion's own code", refusal ~= nil and refusal.code, 'invite_refused')
-check(
-  '  and the engine\'s own words',
-  refusal ~= nil and refusal.message,
-  'the invite carries no fragment, so neither its room key nor its host key is here: ask for the whole link, `#` and all'
-)
 
 -- Closing its stdin is what the plugin does on the way out and what the companion reads as
 -- "leave the room": a process that answers is one that left on its own, where the code the

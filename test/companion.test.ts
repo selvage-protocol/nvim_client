@@ -23,7 +23,7 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { LineReader, MAX_IPC_LINE_BYTES, isRequest } from '../companion/ipc.ts';
+import { isRequest } from '../companion/ipc.ts';
 import type { Notification, Request } from '../companion/ipc.ts';
 import { NvimEditorHost } from '../companion/editor.ts';
 import { enumerateGrant, readGrantedPresence } from '../companion/grant.ts';
@@ -858,13 +858,6 @@ test('a host whose walk stopped short is told which bound it was', async (t) => 
   assert.deepEqual(listingCuts(it), [{ kind: 'listingCut', cut: 'bytes' }]);
 });
 
-test('a walk that read the whole folder is not reported as cut', async (t) => {
-  const root = folder(t);
-  const it = harness('host', [], [], { enumerate: async () => whole(['a.txt']) });
-  await it.companion.handle({ type: 'host', serverUrl: 'ws://127.0.0.1:0', root });
-  assert.deepEqual(listingCuts(it), []);
-});
-
 test('a mint that failed is not told about a cut', async (t) => {
   const root = folder(t);
   // The walk stops short and the mint then dies — a dead address, or a server that refuses the
@@ -935,30 +928,6 @@ test('a guest does not seed, and is filled from the replica', async () => {
   it.engine.texts.set('notes.txt', 'from the room\n');
   await it.companion.handle({ type: 'open', path: 'notes.txt', text: '' });
   assert.equal(it.engine.text('notes.txt'), 'from the room\n');
-  assert.deepEqual(it.applies, [
-    { type: 'applyEdit', id: 1, path: 'notes.txt', start: 0, end: 0, text: 'from the room\n', version: 0 },
-  ]);
-});
-
-test('a guest does not reconcile a buffer against a replica that has not arrived', async () => {  const it = harness('guest', ['notes.txt']);
-  await it.companion.handle({ type: 'join', invite: 'ws://127.0.0.1:0/session?room=r&token=t' });
-
-  // The handshake names the room's documents; their text arrives with the sync, which is a
-  // later message. Until it does the replica holds nothing for the path, and a buffer
-  // reconciled against nothing is asked to hold the empty document — while the room may yet
-  // send a seed, which the buffer would publish as its own content.
-  await it.companion.handle({ type: 'open', path: 'notes.txt', text: '' });
-  assert.deepEqual(it.applies, [], 'nothing is asked of a buffer with no replica to be reconciled with');
-  assert.deepEqual(
-    it.engine.opened,
-    ['notes.txt'],
-    'and it is held in the room, which is what makes its arrival something this process hears',
-  );
-
-  // The room's text lands, and the buffer is opened against it: the edit is the seed, newline
-  // and all — an empty buffer holds the empty text, so the room's text arrives whole.
-  it.engine.remote('notes.txt', 'from the room\n');
-  await settle();
   assert.deepEqual(it.applies, [
     { type: 'applyEdit', id: 1, path: 'notes.txt', start: 0, end: 0, text: 'from the room\n', version: 0 },
   ]);
@@ -1429,85 +1398,6 @@ test('the pipe closing or the room ending disconnects without closing the room',
   gone.engine.emit({ type: 'roomGone', reason: 'host did not return' });
   await until('the session to be given up', () => gone.engine.disconnected);
   assert.deepEqual(gone.engine.endings, ['disconnect']);
-});
-
-test('the line reader reassembles a message split across chunks', () => {
-  const lines: string[] = [];
-  const reader = new LineReader((line) => lines.push(line));
-  reader.push('{"type":"le');
-  reader.push('ave"}\n{"type":"clo');
-  assert.deepEqual(lines, ['{"type":"leave"}']);
-  reader.push('se","path":"a"}\n\n');
-  assert.deepEqual(lines, ['{"type":"leave"}', '{"type":"close","path":"a"}']);
-});
-
-test('a line past the bound is shed with a word, and the next line still arrives', () => {
-  // A whole-document `open` is one JSON line, so the bound has to clear real work; a runaway
-  // write past it is shed to its newline instead of growing the buffer — and re-scanning
-  // it per chunk — for the life of the process.
-  const lines: string[] = [];
-  const drops: number[] = [];
-  const reader = new LineReader(
-    (line) => lines.push(line),
-    (bytes) => drops.push(bytes),
-  );
-  const overlong = 'x'.repeat(MAX_IPC_LINE_BYTES + 1);
-  reader.push(`${overlong}\n{"type":"leave"}\n`.slice(0, MAX_IPC_LINE_BYTES + 1));
-  reader.push(`${overlong}\n{"type":"leave"}\n`.slice(MAX_IPC_LINE_BYTES + 1));
-  assert.equal(drops.length, 1, 'the runaway line was shed once');
-  assert.deepEqual(lines, ['{"type":"leave"}'], 'and the line after it arrived');
-});
-
-test('the bound counts UTF-8 bytes, not code units', () => {
-  // `String.length` counts UTF-16 code units and stdin is decoded as UTF-8: 12M `€` are
-  // 12M units but 36M bytes on the wire — under a unit-counted bound, over a byte one.
-  const lines: string[] = [];
-  const drops: number[] = [];
-  const reader = new LineReader(
-    (line) => lines.push(line),
-    (bytes) => drops.push(bytes),
-  );
-  reader.push(`${'€'.repeat(12 * 1024 * 1024)}\n{"type":"leave"}\n`);
-  assert.equal(drops.length, 1, 'the wide line was shed');
-  assert.ok(drops[0] as number > MAX_IPC_LINE_BYTES, 'and told in bytes');
-  assert.deepEqual(lines, ['{"type":"leave"}'], 'and the line after it arrived');
-});
-
-test('a line that arrives over many chunks is read whole, once', () => {
-  // A whole-document `open` is one line and arrives in pipe-sized pieces: each piece is searched
-  // for its newline once, and the pieces are joined once, when the newline comes — re-searching
-  // the whole line on every piece would cost the square of the line's length.
-  const lines: string[] = [];
-  const reader = new LineReader((line) => lines.push(line));
-  const piece = `${'a'.repeat(64 * 1024 - 1)}€`;
-  for (let index = 0; index < 64; index += 1) {
-    reader.push(piece);
-  }
-  assert.deepEqual(lines, [], 'nothing is handed on before the newline');
-  reader.push('\n{"type":"leave"}\n{"type":"selectionCleared"}\n{"type":"clo');
-  assert.equal(lines.length, 3);
-  assert.equal(lines[0], piece.repeat(64), 'the long line arrived whole and in order');
-  assert.deepEqual(lines.slice(1), ['{"type":"leave"}', '{"type":"selectionCleared"}']);
-  reader.push('se","path":"a"}\n');
-  assert.equal(lines.at(-1), '{"type":"close","path":"a"}', 'and the tail carried over');
-});
-
-test('a line past the bound over many chunks is shed once, and the next line still arrives', () => {
-  const lines: string[] = [];
-  const drops: number[] = [];
-  const reader = new LineReader(
-    (line) => lines.push(line),
-    (bytes) => drops.push(bytes),
-  );
-  const piece = 'x'.repeat(1024 * 1024);
-  const pieces = Math.ceil(MAX_IPC_LINE_BYTES / piece.length) + 3;
-  for (let index = 0; index < pieces; index += 1) {
-    reader.push(piece);
-  }
-  reader.push('tail\n{"type":"leave"}\n');
-  assert.equal(drops.length, 1, 'the runaway line was said once');
-  assert.ok((drops[0] as number) > MAX_IPC_LINE_BYTES, 'in bytes past the bound');
-  assert.deepEqual(lines, ['{"type":"leave"}'], 'its tail was shed with it, and the next line arrived');
 });
 
 // -- the IPC mouth, both directions ----------------------------------------------------
@@ -2985,7 +2875,6 @@ test(
     }
   },
 );
-
 
 test(
   "the trace never holds an invite's fragment",

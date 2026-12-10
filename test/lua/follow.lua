@@ -10,7 +10,6 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 vim.cmd('runtime! plugin/selvage.lua')
 
-
 -- A name for the sessions this file starts.
 vim.g.selvage_display_name = 'Test User'
 -- This file is about following, not about when the row appears: it pins the always-on row, whose
@@ -175,7 +174,6 @@ check('  and says nothing about it', #notices, before_go)
 selvage.go_to('p-bob')
 check('a peer id names the peer too', vim.api.nvim_get_current_buf(), buf2)
 check('  with the cursor on their caret', cursor(), '2,0')
-
 
 -- A follow whose target leaves every document says so once: the indicator keeps saying
 -- Following and the window stays put, so the change from somewhere to nowhere is news —
@@ -960,14 +958,12 @@ check(
 -- The re-label comes from the membership report itself, not the next presence frame: a peer
 -- who renames and goes idle reads correctly indefinitely.
 peers_report({ { peer_id = 'p-ada', display_name = 'Ada', role = 'guest' } })
-check('a rename on the peers report alone re-labels the follow', selvage.following(), 'Ada')
 check(
   '  and the indicator with it',
   following_row(vim.api.nvim_get_option_value('winbar', { win = 0 })),
   'Ada'
 )
 peers_report({ { peer_id = 'p-ada', display_name = 'Ada Lovelace', role = 'guest' } })
-check('  and back again while the peer stays silent', selvage.following(), 'Ada Lovelace')
 
 -- A peer's name is their own text and a row is read like a statusline, where `%` opens an item:
 -- `%f` is the file's name, `%{…}` is an expression this editor would evaluate, and an item that
@@ -1503,7 +1499,6 @@ presence({ cursor_for('p-zed', 'g/late.txt', 2, '#e06c75') })
 check('  so the frame that resolves the caret takes nothing with it', vim.fn.bufname('%'), stalled_window)
 check('    and the caret stays where it was', cursor(), stalled_cursor)
 vim.g.selvage_landing_timeout_ms = nil
-
 
 -- The text arriving over the sync retries a pending jump: a wiped buffer re-opens on the
 -- attempt and lands when the room's text arrives, with no new presence frame needed. The

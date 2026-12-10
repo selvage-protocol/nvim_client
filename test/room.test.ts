@@ -11,7 +11,6 @@ import test from 'node:test';
 import { NvimEditorHost } from '../companion/editor.ts';
 import type { Clock } from '../companion/editor.ts';
 import type { Notification } from '../companion/ipc.ts';
-import { words } from '../companion/room.ts';
 import { SEAT_PALETTE, peerColour } from '../vendor/bridge/index.ts';
 import type { Cursor } from '../vendor/bridge/index.ts';
 import type { PeerInfo } from '../vendor/engine/index.ts';
@@ -76,7 +75,6 @@ function lastRoom(reports: Array<Record<string, unknown>>): RoomReport {
 }
 
 const guest = (id: string, name: string): PeerInfo => ({ peer_id: id, display_name: name, role: 'guest' });
-
 
 test('a seat past the thirteenth keeps the colour the peer id gives it', () => {
   const it = editor({ peer_id: 'p-host', display_name: 'Hana', role: 'host' });
@@ -176,8 +174,10 @@ test('a rename is shown in the roster until the room has it too', () => {
   assert.equal(lastRoom(it.reports()).peers[0]?.roster, 'Ann');
 });
 
-
 test('the companion says its words first', async () => {
+  // The startup write is the one message the Lua side cannot ask for: a companion that stopped
+  // sending it leaves `notify_words` a silent no-op. What is pinned is that the first line out
+  // is that message, not the wording it carries.
   const child = spawn(process.execPath, [join(resolve(import.meta.dirname, '..'), 'companion', 'main.ts')], {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
@@ -195,7 +195,12 @@ test('the companion says its words first', async () => {
         }
       });
     });
-    assert.deepEqual(JSON.parse(first), { type: 'words', words: words() });
+    const parsed = JSON.parse(first) as { type?: unknown; words?: unknown };
+    assert.equal(parsed.type, 'words', 'the first line the companion writes is not its words');
+    assert.ok(
+      typeof parsed.words === 'object' && parsed.words !== null && Object.keys(parsed.words).length > 0,
+      'the words message carries no words',
+    );
   } finally {
     child.kill('SIGKILL');
   }

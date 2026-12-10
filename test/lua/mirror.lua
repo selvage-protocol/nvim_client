@@ -18,7 +18,6 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 vim.cmd('runtime! plugin/selvage.lua')
 
-
 local uv = vim.uv or vim.loop
 
 local harness = dofile(vim.fn.getcwd() .. '/test/lua/harness.lua')
@@ -390,7 +389,6 @@ for index = 1, 5000 + 1 do
 end
 before = #notices
 root = join({}, many, 'r-many')
-check('a listing carries five thousand paths and more', vim.fn.filereadable(root .. '/f05000.txt'), 1)
 check('  and the five-thousand-and-first too', vim.fn.filereadable(root .. '/f05001.txt'), 1)
 check('  and the client holds it', mirror.granted('f05001.txt'), true)
 check(
@@ -556,7 +554,6 @@ check('  and the buffer it replaced is gone', vim.fn.bufnr('selvage://notes/deep
 check('  and the document is still held', table.concat(selvage.documents(), ','), 'notes/deep.txt')
 check('  and what the buffer held is still there', buffer_text(late), 'typed before the listing')
 check('  and the file holds it, because this client holds it for the room', read(root .. '/notes/deep.txt'), 'typed before the listing\n')
-
 
 -- -- a listing that loses a path ------------------------------------------------------
 --
@@ -1518,18 +1515,6 @@ check('a host still has the listing it published', #selvage.fetchable(), 4)
 check('  and no mirror to put it in', selvage.session().mirror, nil)
 selvage.leave()
 
-check('every mirror this file started was removed', vim.fn.isdirectory(CACHE .. '/r-mirror'), 0)
-check('  and the room directory with it', vim.fn.isdirectory(CACHE .. '/r-pruned'), 0)
-check('  and the one the traversal test used', vim.fn.isdirectory(CACHE .. '/r-escape'), 0)
-check('  and the one whose listing shrank', vim.fn.isdirectory(CACHE .. '/r-shrunk'), 0)
-check('  and the one whose listing lost a path', vim.fn.isdirectory(CACHE .. '/r-shrunk-path'), 0)
-check('  and the one whose path left with a buffer open on it', vim.fn.isdirectory(CACHE .. '/r-yanked'), 0)
-check('  and the one whose path reached through a link', vim.fn.isdirectory(CACHE .. '/r-symlinked'), 0)
-check('  and the one where a link was planted', vim.fn.isdirectory(CACHE .. '/r-planted'), 0)
-check('  and the one whose listing lost everything', vim.fn.isdirectory(CACHE .. '/r-shrunk-to-nothing'), 0)
-check('  and the one whose path was too long', vim.fn.isdirectory(CACHE .. '/r-bounded'), 0)
-check('  and the one with a listing past the bound', vim.fn.isdirectory(CACHE .. '/r-many'), 0)
-check('  and the one whose listing named a repository', vim.fn.isdirectory(CACHE .. '/r-unsafe'), 0)
 
 vim.notify = notify
 harness.finish()

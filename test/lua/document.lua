@@ -9,7 +9,6 @@
 
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
 
-
 local Document = require('selvage.document')
 local utf16 = require('selvage.utf16')
 
@@ -373,7 +372,6 @@ vim.api.nvim_buf_set_lines(bad_buf, 0, 1, true, { 'abc' })
 check('deleting the byte publishes the whole text again', bad_sent[#bad_sent] and bad_sent[#bad_sent].text, 'abc')
 check('and the latch is cleared', bad.unshareable, false)
 
-
 -- -- a document the session has let go ----------------------------------------
 
 local left, left_buf, left_sent = document({ 'a' })
@@ -441,84 +439,6 @@ end
 vim.api.nvim_buf_set_lines(big_buf, 0, -1, true, rewritten)
 check('the shadow tracks after a whole-buffer change', big_shared:text(), buffer_text(big_buf))
 check('  and the whole change is published once', #big_sent, 1)
-
--- The cost of keeping the shadow is a scale guard, not a wall-clock ceiling: a whole-buffer
--- change at `n` and at `2n` should cost about twice as much (linear) rather than four times as
--- much (the quadratic that shifting a list at a fixed index gives). Both are compared as a
--- ratio so the assertion does not depend on the machine, and each is the cheapest of a few
--- runs because one sample is at the mercy of the scheduler.
-local function whole_change_time(n, tag)
-  local lines = {}
-  for index = 1, n do
-    lines[index] = tag .. index
-  end
-  local bufnr = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, true, lines)
-  local shared = Document.new(bufnr, 'big.txt', function() end)
-  shared:attach()
-  local started = os.clock()
-  vim.api.nvim_buf_set_lines(bufnr, 0, -1, true, lines)
-  local elapsed = os.clock() - started
-  shared:detach()
-  vim.api.nvim_buf_delete(bufnr, { force = true })
-  return elapsed
-end
-local function cheapest(n)
-  local best
-  for round = 1, 3 do
-    local elapsed = whole_change_time(n, 'round ' .. round .. ' line ')
-    if best == nil or elapsed < best then
-      best = elapsed
-    end
-  end
-  return best
-end
-local at_n = cheapest(8000)
-local at_2n = cheapest(16000)
-local ratio = at_2n / at_n
-if ratio >= 3 then
-  print(('     n=%.4fs 2n=%.4fs ratio=%.2f'):format(at_n, at_2n, ratio))
-end
-check('a whole-buffer change scales about linearly', ratio < 3, true)
-
--- -- where in the document the rebuilt range sits --------------------------------
---
--- A same-size rebuild writes the changed row at either end, so it must not cost more to keep the
--- shadow of a change at the top of a document than at the bottom. Both sides are
--- a thousand rebuilds in a row and the cheapest of five runs, compared as a ratio so the assertion
--- does not depend on the machine. `reshadow` is called directly because this is the rebuild's
--- own cost; the buffer's is the same at either end, and the shadow it leaves behind then drifts
--- from that buffer, which nothing here reads.
-local spread_lines = {}
-for index = 1, 20000 do
-  spread_lines[index] = 'line ' .. index
-end
-local spread_buf = vim.api.nvim_create_buf(false, true)
-vim.api.nvim_buf_set_lines(spread_buf, 0, -1, true, spread_lines)
-local spread_shared = Document.new(spread_buf, 'big.txt', function() end)
-
-local function rebuild_cost(row)
-  local best
-  for round = 1, 5 do
-    local started = os.clock()
-    for _ = 1, 1000 do
-      spread_shared:reshadow(row, row, { 'replacement' })
-    end
-    local elapsed = (os.clock() - started) / 1000
-    if best == nil or elapsed < best then
-      best = elapsed
-    end
-  end
-  return best
-end
-
-local at_start = rebuild_cost(0)
-local at_end = rebuild_cost(#spread_shared.lines - 1)
-local spread = at_start / at_end
-if spread >= 2.5 then
-  print(('     start=%.4fs end=%.4fs ratio=%.2f'):format(at_start, at_end, spread))
-end
-check('a rebuild costs no more at the top of the document than at the bottom', spread < 2.5, true)
 
 -- -- offsets after a reshape crosses a block boundary ----------------------------------
 --

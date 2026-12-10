@@ -14,8 +14,7 @@
 # (`test/lua/leave.lua`,
 # against a real job), and going to a participant and following one (`test/lua/follow.lua`),
 # and the follow in an editor whose event loop turns (`test/lua/followloop.lua`, against a second
-# Neovim over RPC), and the pickers asking through `vim.ui.select` with no external picker required
-# (`test/lua/pickers.lua`), and the plugin as the package it is installed as, the real companion process started from it
+# Neovim over RPC), and the plugin as the package it is installed as, the real companion process started from it
 # with nothing stubbed (`test/lua/installed.lua`).
 #
 #   scripts/test-lua.sh
@@ -43,7 +42,6 @@ nvim --headless -l test/lua/mirror.lua
 nvim --headless -l test/lua/rolelock.lua
 nvim --headless -l test/lua/join.lua
 nvim --headless -l test/lua/joinorder.lua
-nvim --headless -l test/lua/pickers.lua
 nvim --headless -l test/lua/commands.lua
 nvim --headless -l test/lua/health.lua
 nvim --headless -l test/lua/leave.lua

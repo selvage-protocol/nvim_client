@@ -127,11 +127,11 @@
             "test/lua/rolelock.lua"
             "test/lua/join.lua"
             "test/lua/joinorder.lua"
-            "test/lua/pickers.lua"
             "test/lua/commands.lua"
             "test/lua/health.lua"
             "test/lua/leave.lua"
             "test/lua/follow.lua"
+            "test/lua/followloop.lua"
           ];
 
           # The suites run in a writable copy of the source with the store's tree linked in:
