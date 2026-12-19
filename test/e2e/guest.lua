@@ -21,6 +21,8 @@ harness.markers = {
 }
 harness.granted_path = assert(vim.env.SELVAGE_E2E_GRANTED_PATH)
 harness.granted_text = assert(vim.env.SELVAGE_E2E_GRANTED_TEXT)
+harness.fetch_path = assert(vim.env.SELVAGE_E2E_FETCH_PATH)
+harness.fetch_text = assert(vim.env.SELVAGE_E2E_FETCH_TEXT)
 harness.reconnect_deadline_ms = tonumber(vim.env.SELVAGE_E2E_RECONNECT_DEADLINE_MS or '60000')
 harness.control_file = vim.env.SELVAGE_E2E_CONTROL_FILE
 harness.outcome = { role = 'guest' }
@@ -90,6 +92,31 @@ harness.log('made the guest edit; buffer now', vim.inspect(harness.text()))
 harness.wait_for_file('the host to hold the guest edit', harness.deadline_ms, vim.env.SELVAGE_E2E_GUEST_ACK_FILE)
 
 harness.record('edit', harness.text(), { invite = invite, link = invite, role = role })
+
+-- -- a listed path fetched without opening --------------------------------------------------
+--
+-- The host file ends in a newline, so the room's text ends in one and this buffer's last line
+-- is empty. Fetched into the mirror, the file's bytes have to be the host file's bytes, with
+-- one trailing newline and not two.
+harness.wait('the room to offer the path to fetch', harness.deadline_ms, function()
+  return vim.tbl_contains(selvage.offered(), harness.fetch_path)
+end, function()
+  return ('offered %s; held %s'):format(vim.inspect(selvage.offered()), vim.inspect(selvage.documents()))
+end)
+for _, path in ipairs(selvage.documents()) do
+  if path == harness.fetch_path then
+    harness.fail('the fetched path was already held before it was fetched')
+  end
+end
+selvage.fetch(harness.fetch_path)
+local fetch_file = harness.buffer_name(harness.fetch_path)
+harness.wait('the fetched mirror bytes to match the host file', harness.deadline_ms, function()
+  return harness.file_text(fetch_file) == harness.fetch_text
+end, function()
+  return vim.inspect(harness.file_text(fetch_file))
+end)
+harness.log('the fetched mirror holds', vim.inspect(harness.file_text(fetch_file)))
+harness.record('fetched', harness.file_text(fetch_file))
 
 -- -- a path the room lists and nobody has opened ---------------------------------------------
 --

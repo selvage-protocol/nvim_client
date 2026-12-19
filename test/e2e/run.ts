@@ -39,6 +39,10 @@ const SEED_TEXT = 'two real editors, one room, two real companion processes \u{1
 // guest's request — the guest's own hold is the ask, and there is nothing else it could have read.
 const GRANTED_PATH = 'granted/never-opened.txt';
 const GRANTED_TEXT = 'a file the host never opens in its own window\n';
+// A listed path fetched without opening it. What lands in the guest's mirror must be the host
+// file's exact bytes, including its single trailing newline.
+const FETCH_PATH = 'fetch/second.txt';
+const FETCH_TEXT = 'extra fetch file\n';
 
 const RECONNECT = process.env['SELVAGE_E2E_RECONNECT'] !== '0';
 const DEADLINE_MS = Number(process.env['SELVAGE_E2E_DEADLINE_MS'] ?? '30000');
@@ -55,6 +59,8 @@ interface Outcome {
   edit?: { text: string; invite?: string; link?: string; role?: string };
   /** What the granted path held in this window, and whether this window had it open too early. */
   granted?: { text: string; heldBeforeGuest?: boolean };
+  /** The exact bytes the guest's mirror held for the fetched path. */
+  fetched?: { text: string };
   /** The text both windows end on after the guest's socket was cut and came back. */
   phase2?: { text: string };
   /** What the guest was told when the host left. */
@@ -235,6 +241,8 @@ async function main(): Promise<void> {
   writeFileSync(join(hostWorkspace, SEED_PATH), SEED_TEXT);
   mkdirSync(join(hostWorkspace, dirname(GRANTED_PATH)), { recursive: true });
   writeFileSync(join(hostWorkspace, GRANTED_PATH), GRANTED_TEXT);
+  mkdirSync(join(hostWorkspace, dirname(FETCH_PATH)), { recursive: true });
+  writeFileSync(join(hostWorkspace, FETCH_PATH), FETCH_TEXT);
 
   const inviteFile = resolve(RUN_DIR, 'invite.txt');
   const joinedFile = resolve(RUN_DIR, 'joined.txt');
@@ -264,6 +272,8 @@ async function main(): Promise<void> {
     SELVAGE_E2E_MARKER_GRANTED: MARKER_GRANTED,
     SELVAGE_E2E_GRANTED_PATH: GRANTED_PATH,
     SELVAGE_E2E_GRANTED_TEXT: GRANTED_TEXT,
+    SELVAGE_E2E_FETCH_PATH: FETCH_PATH,
+    SELVAGE_E2E_FETCH_TEXT: FETCH_TEXT,
     SELVAGE_E2E_GRANTED_DONE_FILE: grantedDoneFile,
     SELVAGE_E2E_GRANTED_ACK_FILE: grantedAckFile,
     SELVAGE_E2E_PHASE2_ACK_FILE: phase2AckFile,
@@ -419,6 +429,22 @@ async function main(): Promise<void> {
     );
   }
   log('the guest read a path the host never opened, and the host took the guest marker back');
+
+  // The fetched mirror file holds the host file's bytes exactly: a text ending in a newline is
+  // an empty last line in the buffer, and no second newline may be written after it.
+  const hostFetchBytes = readFileSync(join(hostWorkspace, FETCH_PATH), 'utf8');
+  const guestFetchBytes = guest.fetched?.text ?? '';
+  if (hostFetchBytes !== FETCH_TEXT) {
+    throw new Error(
+      `the host's fetched file did not hold its own bytes: ${JSON.stringify(hostFetchBytes)}`,
+    );
+  }
+  if (guestFetchBytes !== hostFetchBytes) {
+    throw new Error(
+      `the guest's fetched mirror bytes differ from the host file:\nhost ${JSON.stringify(hostFetchBytes)}\nguest ${JSON.stringify(guestFetchBytes)}`,
+    );
+  }
+  log('the guest fetched a listed path into the mirror byte for byte');
 
   if (RECONNECT) {
     const markers = [MARKER_HOST, MARKER_GUEST, MARKER_HOST_2, MARKER_GUEST_2];

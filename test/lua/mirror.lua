@@ -107,6 +107,18 @@ local function read(path)
   return table.concat(lines, '\n') .. (#lines > 0 and '\n' or '')
 end
 
+--- The exact bytes of a file, for the cases a line-wise read hides: a trailing newline is a
+--- line terminator to `readfile` and a byte to the file.
+local function bytes(path)
+  local handle = io.open(path, 'rb')
+  if handle == nil then
+    return nil
+  end
+  local contents = handle:read('*a')
+  handle:close()
+  return contents
+end
+
 --- Waits for the file at `path` to hold `text`, which is the effect a fetch is for. A fetch that
 --- refused a listed path claims no success (`fetched the files.`), so what it wrote is the only
 --- thing left to wait on rather than what it said.
@@ -829,6 +841,39 @@ handle({ type = 'save', id = message_id(), path = 'notes/deep.txt' })
 check('the save the room settles on writes it into the mirror', read(root .. '/notes/deep.txt'), 'the room wrote this\n')
 check('  and it answers the companion', sent[#sent].type, 'saved')
 check('  and the buffer is not left modified', vim.bo[buf].modified, false)
+
+-- A mirror file is the room's text byte for byte. A text that ends in a newline is a buffer
+-- whose last line is empty, so a plain `:write` appended a second newline; the save writes
+-- the lines without a final newline of its own, and a text without one gains none.
+local exact_root = join({}, { 'fetch/second.txt', 'docs/nested.md' }, 'r-exact-bytes')
+selvage.open('fetch/second.txt')
+local exact_buf = vim.api.nvim_get_current_buf()
+handle({
+  type = 'applyEdit',
+  id = message_id(),
+  path = 'fetch/second.txt',
+  start = 0,
+  ['end'] = 0,
+  text = 'extra fetch file\n',
+  version = 0,
+})
+check('a room text ending in a newline lands with its empty last line', buffer_text(exact_buf), 'extra fetch file\n')
+handle({ type = 'save', id = message_id(), path = 'fetch/second.txt' })
+check('a mirror save writes exactly one trailing newline', bytes(exact_root .. '/fetch/second.txt'), 'extra fetch file\n')
+check('  and mirror.holds reads those bytes as current', mirror.holds('fetch/second.txt', 'extra fetch file\n'), true)
+check('  and not a text with another trailing newline', mirror.holds('fetch/second.txt', 'extra fetch file\n\n'), false)
+selvage.open('docs/nested.md')
+handle({
+  type = 'applyEdit',
+  id = message_id(),
+  path = 'docs/nested.md',
+  start = 0,
+  ['end'] = 0,
+  text = 'no trailing newline',
+  version = 0,
+})
+handle({ type = 'save', id = message_id(), path = 'docs/nested.md' })
+check('a mirror save adds no newline to a text without one', bytes(exact_root .. '/docs/nested.md'), 'no trailing newline')
 
 -- The placeholder is not a source of truth: a file a tool wrote into the mirror is read back into
 -- the buffer like any file, and the room's copy is what replaces it — which is what the mirror

@@ -382,6 +382,38 @@ function Document:apply(edit)
   return true
 end
 
+--- Writes a buffer into the mirror at the room's exact text bytes.
+---
+--- The buffer's lines are the room's text joined by newlines, so a text ending in a newline
+--- has an empty last line. `:write` would normally add a newline after that empty line as
+--- well, so the write runs without an end-of-line and with Unix line endings and UTF-8,
+--- writing the buffer's lines exactly as the text holds them. The buffer's own options are
+--- put back after the write, including on failure. Forcing the encoding and format through
+--- the write command covers the buffer's current options without changing them.
+---
+--- @param bufnr integer
+local function write_mirror(bufnr)
+  local options = { endofline = false, fixendofline = false, bomb = false }
+  local previous = {}
+  for option in pairs(options) do
+    previous[option] = api.nvim_get_option_value(option, { buf = bufnr })
+  end
+  local ok, err = pcall(function()
+    for option, value in pairs(options) do
+      api.nvim_set_option_value(option, value, { buf = bufnr })
+    end
+    api.nvim_buf_call(bufnr, function()
+      vim.cmd('silent noautocmd write ++ff=unix ++enc=utf-8')
+    end)
+  end)
+  for option, value in pairs(previous) do
+    pcall(api.nvim_set_option_value, option, value, { buf = bufnr })
+  end
+  if not ok then
+    error(err)
+  end
+end
+
 --- Writes the buffer, if it is one that has somewhere to be written.
 ---
 --- A guest's document has a file when the room's grant named its path — the mirror — and the save
@@ -402,11 +434,17 @@ function Document:save(settled)
   if vim.bo[self.bufnr].buftype ~= '' then
     return true
   end
-  mirror.ensure_parent(api.nvim_buf_get_name(self.bufnr))
+  local name = api.nvim_buf_get_name(self.bufnr)
+  mirror.ensure_parent(name)
+  local mirrored = mirror.room_path(name) ~= nil
   local ok = pcall(function()
-    api.nvim_buf_call(self.bufnr, function()
-      vim.cmd('silent noautocmd write')
-    end)
+    if mirrored then
+      write_mirror(self.bufnr)
+    else
+      api.nvim_buf_call(self.bufnr, function()
+        vim.cmd('silent noautocmd write')
+      end)
+    end
   end)
   if ok then
     self.dirty = false
