@@ -535,8 +535,38 @@ function M.written(path)
   return state.written[path] == true
 end
 
---- Whether the path's file already holds `text`, read the way this client writes it: one line
---- per line of the text, an empty text holding none.
+--- Reads a file's exact bytes, or nil when it is absent or cannot be read whole.
+---
+--- @param file string
+--- @return string|nil
+local function read_bytes(file)
+  local fd = uv.fs_open(file, 'r', 420)
+  if fd == nil then
+    return nil
+  end
+  local info = uv.fs_fstat(fd)
+  if info == nil or info.type ~= 'file' then
+    uv.fs_close(fd)
+    return nil
+  end
+  local chunks = {}
+  local read = 0
+  while read < info.size do
+    local chunk = uv.fs_read(fd, info.size - read, read)
+    if chunk == nil or #chunk == 0 then
+      break
+    end
+    chunks[#chunks + 1] = chunk
+    read = read + #chunk
+  end
+  uv.fs_close(fd)
+  if read ~= info.size then
+    return nil
+  end
+  return table.concat(chunks)
+end
+
+--- Whether the path's file already holds exactly `text`, byte for byte.
 ---
 --- This is what says a file is current without having to have watched it being written, so a fetch
 --- of a path this session already has does not write it again. It cannot tell an empty file from
@@ -551,20 +581,7 @@ function M.holds(path, text)
   if file == nil then
     return false
   end
-  local ok, lines = pcall(vim.fn.readfile, file)
-  if not ok then
-    return false
-  end
-  local wanted = text == '' and {} or vim.split(text, '\n', { plain = true })
-  if #lines ~= #wanted then
-    return false
-  end
-  for index = 1, #lines do
-    if lines[index] ~= wanted[index] then
-      return false
-    end
-  end
-  return true
+  return read_bytes(file) == text
 end
 
 return M
