@@ -23,6 +23,14 @@ local function check(name, got, want)
   end
 end
 
+--- Reads a host file's lines, or none while a concurrent host write is between its
+--- `writebackup` rename and the new file. A wait polls this, so an open failure is the
+--- file not being there yet rather than an error to stop the run.
+local function read_lines(path)
+  local ok, lines = pcall(vim.fn.readfile, path)
+  return ok and lines or {}
+end
+
 local run = root .. '/.tmp/e2e-followtyping'
 vim.fn.delete(run, 'rf')
 vim.fn.mkdir(run, 'p')
@@ -311,7 +319,7 @@ local function main()
       return 'autosave recreated deleted-open.txt'
     end
     local file = ada_home .. '/work/hello.lua'
-    local lines = vim.fn.filereadable(file) == 1 and vim.fn.readfile(file) or {}
+    local lines = read_lines(file)
     return lines[#lines] == '-- guest autosave positive control' or vim.inspect(lines)
   end) then
     return
@@ -333,7 +341,7 @@ local function main()
   ada([[local buf = ...; vim.api.nvim_set_current_buf(buf); vim.cmd('write')]], host_buf)
   check(
     'the ordinary host write recreates the current shared text',
-    table.concat(vim.fn.readfile(deleted), '\n'),
+    table.concat(read_lines(deleted), '\n'),
     'a host-opened file outside the listing\nguest edit while deleted'
   )
   grace([[
@@ -341,7 +349,7 @@ local function main()
     vim.api.nvim_buf_set_lines(0, -1, -1, false, { 'guest edit after recreation' })
   ]])
   reach('autosave resumes to host disk after the ordinary host write', function()
-    local lines = vim.fn.filereadable(deleted) == 1 and vim.fn.readfile(deleted) or {}
+    local lines = read_lines(deleted)
     return lines[#lines] == 'guest edit after recreation' or vim.inspect(lines)
   end)
   check('resumed autosave produces no save-failure notice', save_failure(), '')
